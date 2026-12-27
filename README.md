@@ -149,3 +149,21 @@ What the deterministic match depends on (`trial/det_parity.py` names the Open-Me
 
 Measured per point: 90–112 chunk reads (386–478 range requests, 140–176 KB), 6–8 s with 16 parallel reads from a
 home connection.
+
+## Lambda test (2026-12-27)
+
+`lambda/handler.py` ingests one whole ensemble run (every step and member) and pulls 74 cells, reusing the
+trials' download and decode code; `lambda/Dockerfile` builds it on AWS's Lambda Python 3.13 arm64 base image.
+The zip route doesn't fit: eccodes' wheels bring 300 MB (a 89 MB PROJ library among them), over Lambda's 250 MB
+unzipped limit, so it ships as a container image (876 MB). The test function, role and ECR repo were deleted
+after the runs.
+
+| Run | Memory | Duration | Max memory used | GB-s |
+|---|---|---|---|---|
+| ECMWF ensemble 2026-12-27 00z (85 steps, 8,619 fields, 3.5 GB from eu-central-1) | 2048 MB | 223 s | 711 MB | 456 |
+| same | 1024 MB | 286–343 s (two runs) | 765–787 MB | 287–344 |
+| GEFS 2026-12-27 12z (81 steps, 4,991 fields, 2.55 GB, same region) | 2048 MB | 92 s | 731 MB | 184 |
+| same | 1024 MB | 187 s | 822 MB | 187 |
+
+Download speed in Lambda: about 12–16 MB/s from eu-central-1 and 28 MB/s from us-east-1 with 6 threads. Decoding
+is CPU-bound (40–100 ms a field with 6 threads on 0.6–1.2 vCPU, against 6 ms on a laptop core).
