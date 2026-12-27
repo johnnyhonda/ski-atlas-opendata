@@ -46,6 +46,18 @@ in `s3://openmeteo/data/ecmwf_ifs025_ensemble/static/meta.json`). Save the repli
 merges the next run. It fetches only the tp and 2t messages it needs (byte ranges from each file's `.index`), about
 4 GB for one comparison, and caches the values at the points' cells in `out/ens/cache/`, so reruns don't download.
 
+Deterministic ECMWF IFS 0.25°, GFS and GEM, all twelve of Ski Atlas's hourly variables, from the open-data bucket:
+
+```sh
+.venv/bin/python -I trial/det_parity.py                       # snapshot (API replies + bucket reads), then compare
+.venv/bin/python -I trial/det_parity.py --snap out/det/snap-… # compare a saved snapshot again, no downloads
+```
+
+A snapshot saves the API replies (Ski Atlas's exact request: `models=ecmwf_ifs025,gfs_global,gem_seamless`, in
+Ski Atlas's units and in metric) next to every series read from the bucket, and checks each domain's
+`last_run_modification_time` before and after, so a run landing mid-snapshot can't pass for a mismatch. Values are
+compared as the API's JSON writes them (strings).
+
 Reports go to `out/` (git-ignored).
 
 ## Results so far
@@ -54,6 +66,9 @@ Reports go to `out/` (git-ignored).
 |---|---|
 | NBM, 8 variables, 3 points, 294 hours | identical on every value |
 | ECMWF IFS 0.25° ensemble, precipitation and 2 m temperature, 51 members, 3 points, 378 hours (2026-12-27 06z) | identical on every value (19,278 per point and variable), in metric and in Ski Atlas's units |
+| ECMWF IFS 0.25°, 11 variables (no freezing level: null from the API too), 3 points, 378 hours | identical on every value, in metric and in Ski Atlas's units, two snapshots (2026-12-27 17:38 and 17:39 UTC) |
+| GFS (`gfs_global`), all 12 variables, 3 points, 408 hours | identical on every value, both units, both snapshots |
+| GEM (`gem_seamless`), 11 variables (no freezing level: null from the API too), 3 points, 258 hours | identical on every value, both units, both snapshots |
 
 What the ensemble match depends on:
 - **Members.** Member 0 (the control) is the HRES run (`oper-fc`); members 1–50 come from `enfo-ef`.
@@ -68,3 +83,29 @@ What the ensemble match depends on:
 
 Measured (one comparison, from a home connection): 9,843 fields, 3.93 GB (0.40 MB a field), decode 6 ms a field,
 307 s wall with 6 parallel downloads.
+
+What the deterministic match depends on (`trial/det_parity.py` names the Open-Meteo files for each step):
+- **Sources.** `ecmwf_ifs025` is one domain, stored 3-hourly. `gfs_global` is `ncep_gfs013` (surface: precipitation,
+  temperature, humidity, 10 m wind as u/v, cloud, radiation) with `ncep_gfs025` for what gfs013 lacks (700 hPa,
+  freezing level, gusts), both hourly, mixed before deriving. `gem_seamless` is HRDPS continental, then RDPS 10 km,
+  then GDPS 15 km, then GDPS 15 km upper levels (3-hourly 700 hPa), each derived on its own and combined highest
+  first; the old RDPS/GDPS folders (last run May 2026) are in the list but hold nothing for these dates.
+- **Cells.** Each domain picks its own cell (the 3×3 elevation search) for the same requested elevation, and
+  corrects its own 2 m temperature from its cell's elevation. HRDPS doesn't cover Steamboat or Alta (just outside
+  its southern edge), so GEM starts with RDPS there; Jackson Hole gets HRDPS. GDPS upper levels use GDPS 15 km's
+  elevation file.
+- **Hand-overs.** Where a lower-priority GEM product fills the hours after a higher one ends, the higher one's
+  last 3 hours are blended toward it (¾, ½, ¼), so GEM's values around each hand-over are mixes of two models.
+- **3-hourly to hourly** (ECMWF, GDPS upper levels): Hermite (B at an exact step, the neighbours' edge rules,
+  rounded to the file's scale factor, bounded for humidity, cloud and wind), backwards sum for precipitation
+  (each hour gets the next 3-hour amount × 1/3), linear in degrees for GDPS's 700 hPa direction.
+- **Derived.** Wind speed √(u²+v²) and direction by the API's fast atan2 polynomial (Float32 fma), from the
+  interpolated u/v; apparent temperature from the corrected temperature, humidity, 10 m wind and radiation (≥ 0).
+- **Units and digits.** Converted in Float32 (°F = C×9/5+32, mph = m/s × 2.237, inch = mm / 25.4, feet = m ×
+  3.280839895), then written to the API's digits per unit.
+- **Not replicated:** the solar-aware interpolation of ECMWF's 3-hourly radiation. It feeds apparent temperature only
+  through hours above 550 W/m²; the API's largest ECMWF hour in this window was 533 W/m² (Alta, Jan 9), so it had no
+  effect here, but it will in spring and summer.
+
+Measured per point: 90–112 chunk reads (386–478 range requests, 140–176 KB), 6–8 s with 16 parallel reads from a
+home connection.
