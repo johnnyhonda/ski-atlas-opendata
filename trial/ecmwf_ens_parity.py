@@ -312,10 +312,10 @@ def run_series(init, raw, var):
 
 # --- read side -----------------------------------------------------------------------------------------
 
-def read_hourly(var, coarse, t0, hours, cell_elev, elev):
-    """coarse: {datetime (3-hourly): float32 [51]}; hours: UTC datetimes. Returns float32 [hours][51]."""
+def read_hourly(var, coarse, t0, hours, cell_elev, elev, members=MEMBERS):
+    """coarse: {datetime (3-hourly): float32 [members]}; hours: UTC datetimes. Returns float32 [hours][members]."""
     third = f32(H) / f32(3 * H)
-    out = np.full((len(hours), MEMBERS), np.nan, dtype=np.float32)
+    out = np.full((len(hours), members), np.nan, dtype=np.float32)
     if var == 'precipitation':
         for i, t in enumerate(hours):
             k = t - timedelta(hours=1)
@@ -333,13 +333,13 @@ def read_hourly(var, coarse, t0, hours, cell_elev, elev):
     while t < end:
         times.append(t)
         t += timedelta(hours=3)
-    nan = np.full(MEMBERS, np.nan, dtype=np.float32)
+    nan = np.full(members, np.nan, dtype=np.float32)
     series = [coarse.get(t, nan) for t in times]
     n = len(series)
     for i, t in enumerate(hours):
         index = (t - start) // timedelta(hours=3)
         frac = f32((t - start) % timedelta(hours=3) // timedelta(seconds=1)) / f32(3 * H)
-        for m in range(MEMBERS):
+        for m in range(members):
             B = series[index][m]
             C = series[index + 1][m] if index + 1 < n else f32(np.nan)
             if frac != 0 and np.isnan(C):

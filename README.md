@@ -46,6 +46,18 @@ in `s3://openmeteo/data/ecmwf_ifs025_ensemble/static/meta.json`). Save the repli
 merges the next run. It fetches only the tp and 2t messages it needs (byte ranges from each file's `.index`), about
 4 GB for one comparison, and caches the values at the points' cells in `out/ens/cache/`, so reruns don't download.
 
+NOAA GEFS 0.25° ensemble (Ski Atlas's `gfs025`: precipitation and 2 m temperature, all 31 members) from NOAA's
+`noaa-gefs-pds`:
+
+```sh
+.venv/bin/python -I trial/gefs_ens_parity.py --latest 2026-12-27T12 --fetch-api   # save the API replies too
+.venv/bin/python -I trial/gefs_ens_parity.py --latest 2026-12-27T12 --plan        # runs and steps it would fetch
+```
+
+`--latest` as above, from `s3://openmeteo/data/ncep_gefs025/static/meta.json`. It fetches only the APCP and 2 m
+TMP messages (byte ranges from each member file's `.idx`), about 3 GB for one comparison, cached in
+`out/gefs/cache/`.
+
 Deterministic ECMWF IFS 0.25°, GFS and GEM, all twelve of Ski Atlas's hourly variables, from the open-data bucket:
 
 ```sh
@@ -66,6 +78,7 @@ Reports go to `out/` (git-ignored).
 |---|---|
 | NBM, 8 variables, 3 points, 294 hours | identical on every value |
 | ECMWF IFS 0.25° ensemble, precipitation and 2 m temperature, 51 members, 3 points, 378 hours (2026-12-27 06z) | identical on every value (19,278 per point and variable), in metric and in Ski Atlas's units |
+| NOAA GEFS 0.25° ensemble, precipitation and 2 m temperature, 31 members, 3 points, 270 hours (2026-12-27 12z) | identical on every value (8,370 per point and variable), in metric and in Ski Atlas's units |
 | ECMWF IFS 0.25°, 11 variables (no freezing level: null from the API too), 3 points, 378 hours | identical on every value, in metric and in Ski Atlas's units, two snapshots (2026-12-27 17:38 and 17:39 UTC) |
 | GFS (`gfs_global`), all 12 variables, 3 points, 408 hours | identical on every value, both units, both snapshots |
 | GEM (`gem_seamless`), 11 variables (no freezing level: null from the API too), 3 points, 258 hours | identical on every value, both units, both snapshots |
@@ -83,6 +96,19 @@ What the ensemble match depends on:
 
 Measured (one comparison, from a home connection): 9,843 fields, 3.93 GB (0.40 MB a field), decode 6 ms a field,
 307 s wall with 6 parallel downloads.
+
+What the GEFS match depends on (`trial/gefs_ens_parity.py` names the Open-Meteo files for each step):
+- **Model.** The ensemble API's `gfs025` is `ncep_gefs025` alone: the 0.25° `pgrb2sp25` files, every 3 h to 240 h,
+  all four runs. No 0.5° tail (that's `ncep_gefs_seamless`). Member 0 is the control `gec00`, 1–30 `gep01`–`gep30`.
+- **Grid.** NOAA's columns start at 0° E: Open-Meteo shifts them 180° (column x is −180 + 0.25 x) and flips rows.
+- **Precipitation.** APCP buckets reset every 6 h (0-3, 0-6, 6-9, 6-12, ...). A step is de-accumulated (previous
+  step subtracted, in Float32) unless the previous step is its bucket's start; hour 0 is skipped; not scaled.
+- **Temperature.** TMP − 273.15. Both stored at 0.1 mm / 0.05 °C, read hourly as for the ECMWF ensemble.
+- **Runs.** Newest run with a value wins: here 12z for 0–240 h, and each earlier run's first two steps for the past
+  day. The API's last value is the latest run + 240 h.
+
+Measured (one comparison, home connection): 5,704 fields from 3,038 index files, 2.94 GB (0.52 MB a field),
+decode 5.6 ms a field, 200 s wall with 6 parallel downloads.
 
 What the deterministic match depends on (`trial/det_parity.py` names the Open-Meteo files for each step):
 - **Sources.** `ecmwf_ifs025` is one domain, stored 3-hourly. `gfs_global` is `ncep_gfs013` (surface: precipitation,
