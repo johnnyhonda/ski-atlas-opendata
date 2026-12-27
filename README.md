@@ -63,7 +63,14 @@ Deterministic ECMWF IFS 0.25°, GFS and GEM, all twelve of Ski Atlas's hourly va
 ```sh
 .venv/bin/python -I trial/det_parity.py                       # snapshot (API replies + bucket reads), then compare
 .venv/bin/python -I trial/det_parity.py --snap out/det/snap-… # compare a saved snapshot again, no downloads
+# ECMWF over past dates with shortwave_radiation added (the solar interpolation on sunny hours):
+.venv/bin/python -I trial/det_parity.py --history 2026-06-15..2026-06-21 --endpoint historical
+.venv/bin/python -I trial/det_parity.py --history 2026-09-25..2026-10-01 --endpoint forecast
 ```
+
+`--history` asks for `models=ecmwf_ifs025` over the dates, from `historical-forecast-api.open-meteo.com`
+(`historical`) or `api.open-meteo.com` (`forecast`, which accepts only about the last three months), and reads
+only the ECMWF domain from the bucket.
 
 A snapshot saves the API replies (Ski Atlas's exact request: `models=ecmwf_ifs025,gfs_global,gem_seamless`, in
 Ski Atlas's units and in metric) next to every series read from the bucket, and checks each domain's
@@ -82,6 +89,7 @@ Reports go to `out/` (git-ignored).
 | ECMWF IFS 0.25°, 11 variables (no freezing level: null from the API too), 3 points, 378 hours | identical on every value, in metric and in Ski Atlas's units, two snapshots (2026-12-27 17:38 and 17:39 UTC) |
 | GFS (`gfs_global`), all 12 variables, 3 points, 408 hours | identical on every value, both units, both snapshots |
 | GEM (`gem_seamless`), 11 variables (no freezing level: null from the API too), 3 points, 258 hours | identical on every value, both units, both snapshots |
+| ECMWF IFS 0.25° on sunny past days, 12 variables incl. shortwave_radiation and apparent_temperature, 3 points, 168 hours: 2026-06-15..21 (historical-forecast API) and 2026-09-25..10-01 (forecast API) | identical on every value (4,032 per point and week), both units; 180 hours above 550 W/m² in June, 87 in September |
 
 What the ensemble match depends on:
 - **Members.** Member 0 (the control) is the HRES run (`oper-fc`); members 1–50 come from `enfo-ef`.
@@ -129,9 +137,15 @@ What the deterministic match depends on (`trial/det_parity.py` names the Open-Me
   interpolated u/v; apparent temperature from the corrected temperature, humidity, 10 m wind and radiation (≥ 0).
 - **Units and digits.** Converted in Float32 (°F = C×9/5+32, mph = m/s × 2.237, inch = mm / 25.4, feet = m ×
   3.280839895), then written to the API's digits per unit.
-- **Not replicated:** the solar-aware interpolation of ECMWF's 3-hourly radiation. It feeds apparent temperature only
-  through hours above 550 W/m²; the API's largest ECMWF hour in this window was 533 W/m² (Alta, Jan 9), so it had no
-  effect here, but it will in spring and summer.
+- **Solar interpolation** (`trial/solar.py`, ECMWF's 3-hourly radiation to hourly): the clearness index (each stored
+  3-hour mean ÷ its clear-sky mean) is Hermite-interpolated at the centres of the 3-hour intervals, held between
+  its two neighbours, and multiplied by the hour's clear-sky mean. Clear sky: the Haurwitz profile integrated over
+  the sunlit part of the interval (3-point Gauss-Legendre) on the model cell's coordinates, divided by the interval
+  and the squared Earth-Sun distance; the sun's declination and equation of time from NREL SPA (delta T 60 s,
+  via pvlib) sampled every 20 days and read with a Hermite ring, as the API does. In Float32, with Swift's
+  `Float.pi` (rounded toward zero). It feeds apparent temperature in hours above 550 W/m².
+- **Times.** The API writes local times with one fixed offset for the whole reply (`utc_offset_seconds`), not the
+  zone's daylight-saving rules: GMT-7 for America/Denver in June too. Map times with that offset.
 
 Measured per point: 90–112 chunk reads (386–478 range requests, 140–176 KB), 6–8 s with 16 parallel reads from a
 home connection.

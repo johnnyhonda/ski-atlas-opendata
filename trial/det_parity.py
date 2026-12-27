@@ -26,13 +26,15 @@ read as the reference for what it does; the code here is our own.
   units        Helper/SiUnit.swift convertAndRound; JSON digits: Helper/Writer/JsonWriter.swift with
                OmTime/NumberExtensions.swift Float.formatted(decimals:)
 
-Not replicated: the solar-aware interpolation of 3-hourly shortwave radiation (ECMWF), which feeds apparent
-temperature only when an hour's radiation exceeds 550 W/m² (Meteorology.apparentTemperature). The report
-counts the hours where that could matter.
+  solar        ECMWF's 3-hourly shortwave radiation to hourly: Helper/Interpolation.swift
+               interpolateSolarBackwards, in trial/solar.py (it feeds apparent temperature above 550 W/m²)
 
 Usage:
   .venv/bin/python -I trial/det_parity.py            # take a snapshot (API replies + bucket reads), compare
   .venv/bin/python -I trial/det_parity.py --snap DIR # compare an existing snapshot again (no downloads)
+  # ECMWF over past dates, with shortwave_radiation too (the solar interpolation on sunny hours):
+  .venv/bin/python -I trial/det_parity.py --history 2026-06-15..2026-06-21 --endpoint historical
+  .venv/bin/python -I trial/det_parity.py --history 2026-09-25..2026-10-01 --endpoint forecast
 """
 import concurrent.futures as cf
 import json
@@ -49,6 +51,9 @@ from zoneinfo import ZoneInfo
 import fsspec
 import numpy as np
 import omfiles
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import solar  # noqa: E402
 
 UA = 'ski-atlas (https://github.com/johnnyhonda/ski-atlas)'
 OUT = Path(__file__).resolve().parent.parent / 'out' / 'det'
@@ -229,9 +234,12 @@ def herm(A, B, C, D, f):
     return a * f * f * f + b * f * f + c * f + B
 
 
-def interpolate(kind, low, low_start, dt, hours, scale):
-    """low: the stored series at dt seconds from low_start; hours: target epoch seconds (hourly)."""
+def interpolate(kind, low, low_start, dt, hours, scale, latlon=None):
+    """low: the stored series at dt seconds from low_start; hours: target epoch seconds (hourly); latlon: the
+    model cell's coordinates (solar only)."""
     typ, bounds = kind
+    if typ == 'solar':
+        return solar.interpolate_solar(low, low_start, dt, hours, scale, latlon[0], latlon[1])
     out = np.full(len(hours), np.nan, dtype=np.float32)
     n = len(low)
     for k, t in enumerate(hours):
@@ -259,8 +267,6 @@ def interpolate(kind, low, low_start, dt, hours, scale):
             B2 = B + f32(360) if (abs(B - A) > 180 and A > B) else B
             h = np.fmod(A2 * (f32(1) - frac) + B2 * frac, f32(360))
             out[k] = roundf(h * scale) / scale
-        elif typ == 'solar':
-            out[k] = np.nan  # not replicated: see the module docstring
     return out
 
 
@@ -338,7 +344,8 @@ def smooth_fill(hi, lo):
 
 UNIT = {'precipitation': 'mm', 'temperature_2m': 'C', 'temperature_700hPa': 'C', 'apparent_temperature': 'C',
         'relative_humidity_2m': '%', 'wind_speed_10m': 'ms', 'wind_direction_10m': 'deg', 'wind_gusts_10m': 'ms',
-        'cloud_cover': '%', 'freezing_level_height': 'm', 'wind_direction_700hPa': 'deg', 'wind_speed_700hPa': 'ms'}
+        'cloud_cover': '%', 'freezing_level_height': 'm', 'wind_direction_700hPa': 'deg', 'wind_speed_700hPa': 'ms',
+        'shortwave_radiation': 'W/m2'}
 
 
 def convert(var, v, site):
@@ -417,15 +424,16 @@ class Bucket:
         return a, float(r.scale_factor)
 
 
-def read_point(bucket, pt, start, end):
-    """Every stored series the three models need at this point, on each domain's own cell."""
+def read_point(bucket, pt, start, end, domains=None):
+    """Every stored series the models need at this point, on each domain's own cell."""
     elev = round(pt['ft'] * 0.3048)
+    reads = {d: v for d, v in READS.items() if domains is None or d in domains}
     out = {}
     jobs = {}
     with cf.ThreadPoolExecutor(16) as ex:
-        cells = {d: ex.submit(cell, DOMAINS[d]['grid'], pt['lat'], pt['lon'], elev, bucket.hsurf(d)) for d in READS}
+        cells = {d: ex.submit(cell, DOMAINS[d]['grid'], pt['lat'], pt['lon'], elev, bucket.hsurf(d)) for d in reads}
         cells = {d: c.result() for d, c in cells.items()}
-        for d, variables in READS.items():
+        for d, variables in reads.items():
             if cells[d] is None:
                 continue
             x, y, _ = cells[d]
@@ -437,7 +445,7 @@ def read_point(bucket, pt, start, end):
                 for n in sorted({st // length for st in steps}):
                     jobs[(d, var, n)] = ex.submit(bucket.chunk, d, var, n, x, y)
         chunks = {k: j.result() for k, j in jobs.items()}
-    for d, variables in READS.items():
+    for d, variables in reads.items():
         if cells[d] is None:
             out[d] = None
             continue
@@ -459,6 +467,8 @@ def read_point(bucket, pt, start, end):
 def domain_hourly(dom_data, dom, hours):
     """GenericReader.readAndInterpolate for each stored field of one domain, on the target hours (SI units)."""
     res = {}
+    x, y = dom_data['cell'][0], dom_data['cell'][1]
+    latlon = DOMAINS[dom]['grid'].coords(x, y)
     for var, kind in READS[dom].items():
         s = dom_data['series'][var]
         low = np.array(s['values'], dtype=np.float32)
@@ -467,7 +477,7 @@ def domain_hourly(dom_data, dom, hours):
             res[var] = low[idx]
         else:
             scale = f32(s['scale']) if s['scale'] else f32(1)
-            res[var] = interpolate(kind, low, s['start'], s['dt'], hours, scale)
+            res[var] = interpolate(kind, low, s['start'], s['dt'], hours, scale, latlon)
     return res
 
 
@@ -494,6 +504,7 @@ def derive(raw, cell_elev, elev, contract):
     sw = raw.get('shortwave_radiation')
     if sw is not None:
         sw = np.where(np.isnan(sw), sw, np.maximum(sw, f32(0)))
+        out['shortwave_radiation'] = sw
     if t2 is not None and 'relative_humidity_2m' in out and 'wind_speed_10m' in out and sw is not None:
         out['apparent_temperature'] = apparent_temperature(t2, out['relative_humidity_2m'], out['wind_speed_10m'], sw)
     return out
@@ -507,6 +518,8 @@ def build(snap_point, hours, elev, contract):
     # ECMWF IFS 0.25°: one domain
     d = snap_point['ifs025']
     res['ecmwf_ifs025'] = derive(domain_hourly(d, 'ifs025', hours), d['cell'][2], elev, contract)
+    if 'gfs013' not in snap_point:  # a history snapshot: ECMWF only
+        return res
     # GFS: gfs013 first, gfs025 for what gfs013 lacks, mixed raw, then derived on gfs013's cell elevation
     a, b = snap_point['gfs013'], snap_point['gfs025']
     raw = domain_hourly(b, 'gfs025', hours)
@@ -528,12 +541,30 @@ def build(snap_point, hours, elev, contract):
 
 # --- API -------------------------------------------------------------------------------------------------------
 
-def api_url(pt, site):
-    q = {'latitude': pt['lat'], 'longitude': pt['lon'], 'elevation': round(pt['ft'] * 0.3048), 'forecast_days': 16,
-         'timezone': pt['tz'], 'past_days': 1, 'hourly': ','.join(HOURLY_VARS), 'models': ','.join(MODELS)}
+HISTORY_MODELS = ['ecmwf_ifs025']
+HISTORY_VARS = HOURLY_VARS + ['shortwave_radiation']
+HOSTS = {'forecast': 'api.open-meteo.com', 'historical': 'historical-forecast-api.open-meteo.com'}
+
+
+def api_url(pt, site, history=None, endpoint='forecast'):
+    """Ski Atlas's global-models request; with history (start, end dates), ECMWF over those dates with
+    shortwave_radiation added, from the endpoint named."""
+    q = {'latitude': pt['lat'], 'longitude': pt['lon'], 'elevation': round(pt['ft'] * 0.3048)}
+    if history:
+        q.update(start_date=history[0], end_date=history[1], timezone=pt['tz'], hourly=','.join(HISTORY_VARS),
+                 models=','.join(HISTORY_MODELS))
+    else:
+        q.update(forecast_days=16, timezone=pt['tz'], past_days=1, hourly=','.join(HOURLY_VARS), models=','.join(MODELS))
     if site:
         q.update(temperature_unit='fahrenheit', wind_speed_unit='mph', precipitation_unit='inch')
-    return 'https://api.open-meteo.com/v1/forecast?' + urllib.parse.urlencode(q)
+    return f'https://{HOSTS[endpoint]}/v1/forecast?' + urllib.parse.urlencode(q)
+
+
+def api_hours(d):
+    """The API's hourly times as epoch seconds. Its local times use one fixed offset for the whole reply
+    (utc_offset_seconds), not the zone's daylight-saving rules: e.g. GMT-7 for America/Denver in June too."""
+    off = int(d['utc_offset_seconds'])
+    return [int(datetime.fromisoformat(t).replace(tzinfo=timezone.utc).timestamp()) - off for t in d['hourly']['time']]
 
 
 def fetch(url):
@@ -555,33 +586,35 @@ def modification_times(bucket):
     return out
 
 
-def snapshot():
+def snapshot(history=None, endpoint='forecast'):
     bucket = Bucket()
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
-    snap = OUT / f'snap-{stamp}'
+    snap = OUT / (f'hist-{history[0]}-{history[1]}-{endpoint}-{stamp}' if history else f'snap-{stamp}')
     snap.mkdir(parents=True, exist_ok=True)
     before = modification_times(bucket)
     t0 = time.time()
     replies = {}
     for pt in POINTS:
         for site in (True, False):
-            replies[f'{pt["id"]}-{"site" if site else "metric"}'] = fetch(api_url(pt, site))
+            replies[f'{pt["id"]}-{"site" if site else "metric"}'] = fetch(api_url(pt, site, history, endpoint))
     api_seconds = time.time() - t0
     points = {}
     per_point = {}
     for pt in POINTS:
         d, _ = tokens(replies[f'{pt["id"]}-site'])
-        tz = ZoneInfo(pt['tz'])
-        hours = [int(datetime.fromisoformat(t).replace(tzinfo=tz).timestamp()) for t in d['hourly']['time']]
+        hours = api_hours(d)
         r0, b0, q0, t1 = bucket.reads, bucket.fs.bytes, bucket.fs.requests, time.time()
-        points[pt['id']] = read_point(bucket, pt, hours[0], hours[-1] + 3600)
+        points[pt['id']] = read_point(bucket, pt, hours[0], hours[-1] + 3600, ['ifs025'] if history else None)
         per_point[pt['id']] = {'chunk_reads': bucket.reads - r0, 'range_requests': bucket.fs.requests - q0,
                                'bytes': bucket.fs.bytes - b0, 'seconds': round(time.time() - t1, 1)}
     after = modification_times(bucket)
     for k, text in replies.items():
         (snap / f'api-{k}.json').write_text(text)
     (snap / 'bucket.json').write_text(json.dumps({'points': points, 'meta_before': before, 'meta_after': after,
-                                                  'per_point': per_point, 'api_seconds': round(api_seconds, 1)}))
+                                                  'per_point': per_point, 'api_seconds': round(api_seconds, 1),
+                                                  'history': history, 'endpoint': endpoint,
+                                                  'models': HISTORY_MODELS if history else MODELS,
+                                                  'vars': HISTORY_VARS if history else HOURLY_VARS}))
     changed = [d for d in DOMAINS if before[d] != after[d]]
     if changed:
         print(f'warning: the bucket changed during the snapshot ({", ".join(changed)}); take another')
@@ -599,12 +632,11 @@ def compare(snap, contract=False):
         pr = {'cells': {d: (v['cell'] if v else None) for d, v in sp.items()}, 'results': {}}
         for units in ('site', 'metric'):
             d, tok = tokens((snap / f'api-{pt["id"]}-{units}.json').read_text())
-            tz = ZoneInfo(pt['tz'])
-            hours = [int(datetime.fromisoformat(t).replace(tzinfo=tz).timestamp()) for t in d['hourly']['time']]
+            hours = api_hours(d)
             ours = build(sp, hours, elev, contract)
-            for model in MODELS:
-                for var in HOURLY_VARS:
-                    theirs = tok[f'{var}_{model}']
+            for model in b.get('models', MODELS):
+                for var in b.get('vars', HOURLY_VARS):
+                    theirs = tok.get(f'{var}_{model}', tok.get(var))
                     decs = [len(v.split('.')[1]) if '.' in v else 0 for v in theirs if v != 'null']
                     dec = max(decs) if decs else 0
                     mine_si = ours[model].get(var)
@@ -623,6 +655,11 @@ def compare(snap, contract=False):
                         'api_values': n_api, 'identical': same, 'null_mismatch': nulls,
                         'worst': None if worst is None else {'diff': round(worst[0], 4), 'at': worst[1], 'ours': worst[2], 'api': worst[3]},
                         'mismatches': len(diffs)}
+        if 'shortwave_radiation' in b.get('vars', []):
+            _, tok = tokens((snap / f'api-{pt["id"]}-metric.json').read_text())
+            sw = [float(v) for v in tok['shortwave_radiation_ecmwf_ifs025' if 'shortwave_radiation_ecmwf_ifs025' in tok
+                                        else 'shortwave_radiation'] if v != 'null']
+            pr['hours_above_550_wm2'] = sum(v > 550 for v in sw)
         report['points'][pt['id']] = pr
     return report
 
@@ -631,6 +668,10 @@ def main():
     contract = '--contract' in sys.argv
     if '--snap' in sys.argv:
         snap = Path(sys.argv[sys.argv.index('--snap') + 1])
+    elif '--history' in sys.argv:
+        history = sys.argv[sys.argv.index('--history') + 1].split('..')
+        endpoint = sys.argv[sys.argv.index('--endpoint') + 1] if '--endpoint' in sys.argv else 'forecast'
+        snap = snapshot(history, endpoint)
     else:
         snap = snapshot()
     report = compare(snap, contract)
