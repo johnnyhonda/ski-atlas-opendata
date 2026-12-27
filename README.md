@@ -34,4 +34,37 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python -I trial/nbm_parity.py --metric   # the API's defaults
 ```
 
+ECMWF IFS 0.25° ensemble (precipitation and 2 m temperature, all 51 members) from ECMWF's open data:
+
+```sh
+.venv/bin/python -I trial/ecmwf_ens_parity.py --latest 2026-12-27T06 --fetch-api   # save the API replies too
+.venv/bin/python -I trial/ecmwf_ens_parity.py --latest 2026-12-27T06 --plan        # runs and steps it would fetch
+```
+
+`--latest` is the newest run Open-Meteo had merged when the API replies were saved (`last_run_initialisation_time`
+in `s3://openmeteo/data/ecmwf_ifs025_ensemble/static/meta.json`). Save the replies and run it before Open-Meteo
+merges the next run. It fetches only the tp and 2t messages it needs (byte ranges from each file's `.index`), about
+4 GB for one comparison, and caches the values at the points' cells in `out/ens/cache/`, so reruns don't download.
+
 Reports go to `out/` (git-ignored).
+
+## Results so far
+
+| Trial | Result |
+|---|---|
+| NBM, 8 variables, 3 points, 294 hours | identical on every value |
+| ECMWF IFS 0.25° ensemble, precipitation and 2 m temperature, 51 members, 3 points, 378 hours (2026-12-27 06z) | identical on every value (19,278 per point and variable), in metric and in Ski Atlas's units |
+
+What the ensemble match depends on:
+- **Members.** Member 0 (the control) is the HRES run (`oper-fc`); members 1–50 come from `enfo-ef`.
+- **Runs.** The API serves a merged series: each 3-hourly value from the newest run that has it. Here, 06z for the
+  first 144 h, the 00z run's tail to 360 h after that, and the 00/06/12/18z runs of the day before for the past day.
+  Precipitation at a run's hour 0 comes from the previous run.
+- **6-hourly to 3-hourly.** After 144 h the steps are 6-hourly. Open-Meteo stores the native steps (rounded to the
+  storage scale), then fills the 3-hourly gaps (precipitation split evenly, temperature by Hermite) and rounds again.
+  Filling before rounding differs by one storage step on about 7% of that part.
+- **Read.** Hourly values: precipitation is the next 3-hourly amount × 1/3; temperature is a Hermite curve rounded to
+  0.05 °C, then corrected by 0.0065 °C/m from the cell's elevation to the point's.
+
+Measured (one comparison, from a home connection): 9,843 fields, 3.93 GB (0.40 MB a field), decode 6 ms a field,
+307 s wall with 6 parallel downloads.

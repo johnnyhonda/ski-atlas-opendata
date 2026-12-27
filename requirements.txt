@@ -2,3 +2,5 @@ omfiles==1.2.0
 fsspec
 s3fs
 numpy
+eccodes==2.51.0
+eccodeslib==2.50.2.38
