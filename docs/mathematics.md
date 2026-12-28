@@ -9,6 +9,7 @@ repo, and this description, are our own. Each section names the trial function t
 
 ## Contents
 
+0. [Background: the meteorology in brief](#0-background-the-meteorology-in-brief)
 1. [What "exact" means](#1-what-exact-means)
 2. [Numerics: Float32, rounding and storage](#2-numerics-float32-rounding-and-storage)
 3. [The request: point, elevation and time](#3-the-request-point-elevation-and-time)
@@ -27,6 +28,153 @@ repo, and this description, are our own. Each section names the trial function t
 16. [References](#16-references)
 
 ---
+
+## 0. Background: the meteorology in brief
+
+This document assumes a reader comfortable with calculus, floating point and coordinate geometry, but not
+necessarily with weather models. This section covers the meteorology the rest of the document relies on.
+Nothing in it is needed to reproduce the numbers. It explains why the numbers look the way they do.
+Every acronym is spelled out in Section 0.8.
+
+### 0.1 What a forecast model is
+
+A numerical weather prediction (NWP) model treats the atmosphere as a fluid on a rotating sphere. It solves
+the equations of motion, mass, energy and water vapour (the "primitive equations") forward in time on a
+three-dimensional grid. Processes smaller than a grid cell, such as cloud droplets forming, turbulence,
+radiation and the ground exchanging heat, can't be resolved, so they're estimated per cell by
+*parameterizations*: sub-models tuned against observations.
+
+Each forecast starts from a best estimate of the atmosphere's current state, the *analysis*. *Data
+assimilation* builds it from millions of observations (satellites, weather balloons, aircraft, surface
+stations), using the previous forecast as the first guess. The model then steps forward from there. A few
+terms the rest of the document uses:
+
+| Term | Meaning |
+|---|---|
+| Run, cycle | One forecast, named by the time of its analysis: the "12z run" starts from 12:00 UTC. Global models run 4 times a day (00z, 06z, 12z, 18z). |
+| Z, UTC | Meteorology works in UTC, written Z ("Zulu"). Local time only appears in the API's reply (Section 3). |
+| Lead time, step | Hours from the run's start to a forecast time. "Step 144" is 6 days out. |
+| Output interval | How often the model writes its fields: often hourly early on, then every 3 or 6 h further out. This is why Section 9 interpolates to hourly. |
+| Domain | The area and grid a model covers: global, or a limited area such as the continental US. |
+| Resolution | The spacing of the grid: about 28 km for a 0.25° global grid at mid-latitudes, 2.5 km for NBM and HRDPS. |
+
+A finer grid sees mountains, valleys and storms in more detail but costs more to compute, so the
+finest-grid models cover smaller areas and forecast fewer days.
+
+### 0.2 The models Ski Atlas uses
+
+| Model | From | What it is |
+|---|---|---|
+| ECMWF IFS (Integrated Forecasting System) | European Centre for Medium-Range Weather Forecasts (ECMWF) | Global model, widely regarded as the most skilful medium-range model. Its open data is on a 0.25° grid. |
+| GFS (Global Forecast System) | NOAA, the US National Oceanic and Atmospheric Administration | Global model. Open-Meteo combines a 0.13° and a 0.25° version (Section 11). |
+| GEM (Global Environmental Multiscale model) | Environment and Climate Change Canada | One model at three domains, each its own system: GDPS (Global Deterministic Prediction System, 15 km), RDPS (Regional Deterministic Prediction System, North America, 10 km) and HRDPS (High Resolution Deterministic Prediction System, 2.5 km). Section 11 covers how they're combined. |
+| NBM (National Blend of Models) | NOAA's National Weather Service (NWS) | Not a physics model: a statistical blend of many models' output, corrected against observations, issued every hour on a 2.5 km grid over the continental US. |
+| ECMWF ensemble (ENS), GEFS (Global Ensemble Forecast System) | ECMWF, NOAA | Ensembles: many runs of a model at once (Section 0.3). |
+
+### 0.3 Why ensembles
+
+The atmosphere is chaotic: tiny errors in the analysis grow until, about two weeks out, a single forecast
+says little more than climate does. An *ensemble* runs the same model many times from slightly perturbed
+analyses (and often perturbed physics). Each run is a *member*. Where the members agree, the forecast is
+confident; where they spread apart, it isn't. The *control* member is the unperturbed run. The ECMWF
+ensemble has 50 perturbed members plus a control, and GEFS has 30 plus a control. To save compute, ensembles
+run on coarser grids than their deterministic siblings, which is one reason the ensembles' cell can sit far
+from a mountain point (Section 6's Alta example).
+
+### 0.4 Model terrain isn't real terrain
+
+Each grid cell has one surface elevation: the average of the real ground inside it, smoothed so the model
+stays numerically stable. In the mountains this matters a great deal. A 0.25° cell spans a whole range, so a
+summit and the valley next to it get the same elevation, often hundreds of metres from either. A 2.5 km
+cell is much closer but still not exact.
+
+Two consequences shape this document. First, the cell nearest a ski area may not be the best cell to use,
+so the API looks around for one whose elevation is closer (Section 5). Second, temperature falls with
+height, so the cell's temperature is moved to the point's real elevation. The API uses $6.5$ K per km
+(Section 6), the average lapse rate of the International Standard Atmosphere. The real rate varies: it's
+smaller in moist air and can reverse in a valley inversion on a clear, still night. The fixed value is the
+API's choice, and we match it.
+
+### 0.5 The variables
+
+| Variable | Meaning |
+|---|---|
+| 2 m temperature | Air temperature 2 m above the model's ground, the height of a standard thermometer screen. |
+| 10 m wind, gusts | Wind 10 m above the ground, the standard anemometer height, as eastward and northward components $(u, v)$. Speed and direction are derived from them (Section 12). A gust is the strongest short burst over the output interval. |
+| 700 hPa temperature and wind | Values on the surface where air pressure is 700 hPa, roughly 3,000 m (10,000 ft) above sea level. That's near ridgetop height in the Rockies, and free of the model's ground, so it isn't corrected for elevation. |
+| Freezing level | The height above sea level where the temperature crosses 0 °C, the line between rain and snow, roughly. |
+| Relative humidity | Water vapour present as a percentage of what the air could hold at its temperature. |
+| Cloud cover | The share of the sky covered, 0–100 %. |
+| Precipitation | Liquid-water depth (mm, written in inches by Ski Atlas). Snow is counted as its melted water. How deep that falls as snow depends on the snow-to-liquid ratio, which is outside this document. |
+| Shortwave radiation | Sunlight reaching the ground, in W/m², averaged over the output interval. |
+| Apparent temperature | "Feels like": temperature adjusted for humidity, wind and strong sunshine (Section 12.3). |
+
+### 0.6 Instantaneous, accumulated and averaged
+
+Model output comes in three kinds, and each kind needs its own handling between output times:
+
+- **Instantaneous** values (temperature, wind, humidity, cloud cover) are snapshots at the output time.
+  Between snapshots they change smoothly, so a smooth curve through neighbouring values fills the hours in
+  between (Section 9.2).
+- **Accumulated** values (precipitation) are totals over a period. Agencies often publish precipitation as
+  the total *since the run started*, so the amount in one interval is the difference between consecutive
+  totals: *de-accumulation* (Section 7.3). An interval's total is then shared among its hours
+  (Section 9.1). Interpolating a curve through totals would invent rain where there was none.
+- **Averaged** values (shortwave radiation) are means over an interval. Sunlight follows the sun, so it's
+  zero at night and peaks at midday, and a smooth curve through 3-hour means would put sunlight before dawn.
+  Section 10 interpolates the ratio to clear-sky sunlight instead, which varies slowly.
+
+### 0.7 Where the data lives
+
+The agencies publish their output as **GRIB2** files, the World Meteorological Organization's binary format
+for gridded data: a sequence of *messages*, each one variable at one level and time over the whole grid.
+Open-Meteo converts these into its own compressed format (`.om`), one series per variable over time, stored
+as scaled integers (Section 2). For most models, those `.om` files are public in Open-Meteo's bucket, and we
+read them. For the ensembles they aren't, so we read the agencies' GRIB2 files and redo Open-Meteo's
+conversion (Section 7).
+
+The API then does the last steps for each request: picks a cell, interpolates to hourly, corrects
+temperature for elevation, derives wind speed, direction and apparent temperature, converts units and
+rounds. Those steps are what this document reproduces.
+
+### 0.8 Acronyms and abbreviations
+
+| Term | Stands for |
+|---|---|
+| AGPL | GNU Affero General Public License, the licence of Open-Meteo's code |
+| API | Application programming interface: here, Open-Meteo's forecast web service |
+| APCP | Accumulated precipitation (GEFS's GRIB2 name for it) |
+| AT | Apparent temperature |
+| AU | Astronomical unit, the mean Earth–Sun distance |
+| CONUS | The contiguous United States (the lower 48 states) |
+| ECMWF | European Centre for Medium-Range Weather Forecasts |
+| ENS | ECMWF's ensemble forecast |
+| GDPS, RDPS, HRDPS | Canada's Global, Regional and High Resolution Deterministic Prediction Systems |
+| GEFS | Global Ensemble Forecast System (NOAA) |
+| GEM | Global Environmental Multiscale model (Canada) |
+| GFS | Global Forecast System (NOAA) |
+| GMT | Greenwich Mean Time; the API labels fixed offsets this way, e.g. GMT−7 |
+| GRIB, GRIB2 | GRIdded Binary, edition 2: the WMO format for model output |
+| hPa | Hectopascal, 100 Pa; sea-level pressure is about 1013 hPa |
+| HRES | ECMWF's high-resolution (deterministic) forecast, the ensemble's member 0 here |
+| HSURF | Surface height: the model's ground elevation per cell |
+| IEEE-754 | The standard for binary floating-point arithmetic |
+| IFS | Integrated Forecasting System (ECMWF) |
+| K | Kelvin; a temperature *difference* of 1 K equals 1 °C |
+| LCC | Lambert conformal conic, the map projection of NBM's grid |
+| NBM | National Blend of Models (NWS) |
+| NE, SW | North-east and south-west corners of a grid |
+| NOAA | National Oceanic and Atmospheric Administration (US) |
+| NREL | National Renewable Energy Laboratory (US) |
+| NWP | Numerical weather prediction |
+| NWS | National Weather Service (US), part of NOAA |
+| RH | Relative humidity |
+| SPA | Solar Position Algorithm (NREL's) |
+| TOA | Top of atmosphere: sunlight before the air absorbs or scatters any |
+| `tp`, `2t`, `TMP` | GRIB2 short names for total precipitation, 2 m temperature and temperature |
+| USGS | United States Geological Survey |
+| UTC, Z | Coordinated Universal Time, written Z ("Zulu") in run names such as 12z |
+| WMO | World Meteorological Organization |
 
 ## 1. What "exact" means
 
