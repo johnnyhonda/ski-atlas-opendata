@@ -3,7 +3,8 @@
 Builds the weather-model point data [Ski Atlas](https://github.com/johnnyhonda/ski-atlas) uses, from public
 open data instead of the Open-Meteo API, with the same values the API returns.
 
-Status: **Phase 0 trial**. The plan, its requirements and the results so far are in Ski Atlas's
+Status: **Phase 1**: the NBM ingest is built and matches the API on every value tested; the other models
+are at the trial stage. The plan, its requirements and the results so far are in Ski Atlas's
 [docs/plan-replace-open-meteo.md](https://github.com/johnnyhonda/ski-atlas/blob/main/docs/plan-replace-open-meteo.md).
 
 ## Why a separate repo
@@ -168,3 +169,9 @@ after the runs.
 
 Download speed in Lambda: about 12–16 MB/s from eu-central-1 and 28 MB/s from us-east-1 with 6 threads. Decoding
 is CPU-bound (40–100 ms a field with 6 threads on 0.6–1.2 vCPU, against 6 ms on a laptop core).
+
+## License
+
+The code and documentation in this repo are under the [MIT License](LICENSE). The data it reads, and the
+data it writes, stay under their sources' licences (the table under "Sources"): Open-Meteo's and ECMWF's data
+are CC BY 4.0, which asks anyone republishing them to credit the source.
