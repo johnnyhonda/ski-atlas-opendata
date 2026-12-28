@@ -12,6 +12,16 @@ TAG = {'app': 'skieratlas'}
 PROJECT = 'skieratlas-ingest'
 STACK = 'prod'
 PULUMI_VERSION = '3.283.0'
+# Who may deploy (infra/access.py, its own stack, run only on the owner's machine)
+ACCESS_PROJECT = 'skieratlas-ingest-access'
+GITHUB = 'johnnyhonda/ski-atlas-opendata'
+# from `gh api repos/johnnyhonda/ski-atlas-opendata/actions/oidc/customization/sub` (immutable subject: owner
+# and repository by numeric id, so a renamed or recreated repository with the same name isn't trusted)
+SUBJECT_PREFIX = 'repo:johnnyhonda@35375773/ski-atlas-opendata@1514022180'
+ENVIRONMENT = 'production'
+BRANCH = 'main'
+# outside NAME's resources, so a deploy can't change its own role
+DEPLOY_ROLE = 'ski-atlas-opendata-github-deploy'
 # Measured in Phase 0: the ensembles' decode is CPU-bound and peaked at 822 MB at 1024 MB; NBM takes a minute
 MEMORY_MB = 1536
 TIMEOUT_S = 900

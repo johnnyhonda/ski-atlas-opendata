@@ -1,7 +1,9 @@
-"""Deploy the ingest stack from the owner's machine: .venv/bin/python -I infra/deploy.py [preview|up|destroy]
+"""Deploy the ingest stack: python -I infra/deploy.py [preview|up|destroy]
 
-Uses a Pulumi CLI pinned to the SDK, installed into .pulumi/ and isolated from any other Pulumi login, the
-Pulumi Cloud token from the git-ignored .env (PULUMI_ACCESS_TOKEN) and the AWS profile in config.py.
+Normally run by the Deploy workflow (.github/workflows/deploy.yml), which gets AWS credentials and a Pulumi
+Cloud token from GitHub's OIDC token. From the owner's machine (emergencies) it uses the Pulumi Cloud token in
+the git-ignored .env (PULUMI_ACCESS_TOKEN) and the AWS profile in config.py. Either way it uses a Pulumi CLI
+pinned to the SDK, installed into .pulumi/ and isolated from any other Pulumi login.
 """
 import os
 import sys
@@ -19,25 +21,33 @@ ROOT = HERE.parent
 
 
 def env():
-    for line in (ROOT / '.env').read_text().splitlines():
-        k, _, v = line.partition('=')
-        if k.strip() == 'PULUMI_ACCESS_TOKEN':
-            os.environ['PULUMI_ACCESS_TOKEN'] = v.strip().strip('"\'')
+    ci = bool(os.environ.get('CI'))
+    if not ci:
+        dotenv = ROOT / '.env'
+        for line in (dotenv.read_text().splitlines() if dotenv.exists() else []):
+            k, _, v = line.partition('=')
+            if k.strip() == 'PULUMI_ACCESS_TOKEN':
+                os.environ['PULUMI_ACCESS_TOKEN'] = v.strip().strip('"\'')
+        os.environ['AWS_PROFILE'] = config.PROFILE
     if not os.environ.get('PULUMI_ACCESS_TOKEN'):
-        sys.exit('PULUMI_ACCESS_TOKEN missing: add it to .env at the repo root')
-    os.environ['AWS_PROFILE'] = config.PROFILE
+        sys.exit('PULUMI_ACCESS_TOKEN missing: add it to .env at the repo root' if not ci
+                 else 'PULUMI_ACCESS_TOKEN missing: the workflow\'s Pulumi OIDC step should set it')
     os.environ['AWS_REGION'] = config.REGION
     os.environ['PULUMI_SKIP_UPDATE_CHECK'] = 'true'
+
+
+def workspace(project):
+    home = ROOT / '.pulumi'
+    cmd = auto.PulumiCommand.install(root=str(home / 'cli'), version=VersionInfo.parse(config.PULUMI_VERSION))
+    return auto.LocalWorkspaceOptions(pulumi_home=str(home), pulumi_command=cmd,
+                                      project_settings=auto.ProjectSettings(name=project, runtime='python'))
 
 
 def main():
     action = sys.argv[1] if len(sys.argv) > 1 else 'preview'
     env()
-    home = ROOT / '.pulumi'
-    cmd = auto.PulumiCommand.install(root=str(home / 'cli'), version=VersionInfo.parse(config.PULUMI_VERSION))
-    ws = auto.LocalWorkspaceOptions(pulumi_home=str(home), pulumi_command=cmd,
-                                    project_settings=auto.ProjectSettings(name=config.PROJECT, runtime='python'))
-    stack = auto.create_or_select_stack(stack_name=config.STACK, project_name=config.PROJECT, program=program, opts=ws)
+    stack = auto.create_or_select_stack(stack_name=config.STACK, project_name=config.PROJECT, program=program,
+                                        opts=workspace(config.PROJECT))
     stack.set_config('aws:region', auto.ConfigValue(config.REGION))
     for k, v in config.TAG.items():
         stack.set_config(f'aws:defaultTags.tags.{k}', auto.ConfigValue(v), path=True)

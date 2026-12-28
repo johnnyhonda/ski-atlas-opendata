@@ -170,6 +170,20 @@ after the runs.
 Download speed in Lambda: about 12–16 MB/s from eu-central-1 and 28 MB/s from us-east-1 with 6 threads. Decoding
 is CPU-bound (40–100 ms a field with 6 threads on 0.6–1.2 vCPU, against 6 ms on a laptop core).
 
+## Deploying
+
+Only the owner deploys. The **Deploy** workflow (`.github/workflows/deploy.yml`) builds the Lambda's image on
+GitHub's arm64 runner, pushes it to ECR and updates the stack: press Run workflow on the Actions tab, or run
+`gh workflow run deploy.yml` (tick *preview* to see the changes without making them). Pushes to `main` don't
+deploy. Its AWS credentials and Pulumi Cloud token come from GitHub's OIDC token, trusted only from this
+repository's `production` environment on `main`; nothing that grants access is stored in GitHub. Forks and
+pull requests get no credentials.
+
+Who may deploy is its own stack, `infra/access.py`, run only on the owner's machine (AWS profile, Pulumi token
+in the git-ignored `.env`, a `gh` login): `.venv/bin/python -I infra/access.py preview|deploy`. A new kind of
+AWS resource in `infra/program.py` needs its actions added there first. `infra/deploy.py up` from the owner's
+machine is for emergencies.
+
 ## License
 
 The code and documentation in this repo are under the [MIT License](LICENSE). The data it reads, and the
