@@ -7,6 +7,10 @@ PROFILE = 'johnnyhonda'
 DATA_BUCKET_PREFIX = 'skieratlas-data-'
 PREFIX = 'cache/_domain/models/'
 NAME = 'skieratlas-ingest'
+# the forecast record (ingest/record.py): its own function, so it never takes the ingest's one run at a time
+RECORD_NAME = f'{NAME}-record'
+RECORD_EVERY = 'rate(20 minutes)'   # NBM has a new run every hour: none is missed
+RECORD_TIMEOUT_S = 300
 TAG = {'app': 'skieratlas'}
 # Pulumi Cloud: this repo's own project and stack (its token in the git-ignored .env, never printed)
 PROJECT = 'skieratlas-ingest'

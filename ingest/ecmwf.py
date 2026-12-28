@@ -16,5 +16,5 @@ def current(source=None):
     return det.current(DOMAINS, source)
 
 
-def build(points, now_s, source=None):
-    return det.build(MODEL, DOMAINS, combine, points, now_s, source)
+def build(points, now_s, source=None, only=None):
+    return det.build(MODEL, DOMAINS, combine, points, now_s, source, only=only)

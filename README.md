@@ -184,6 +184,14 @@ after the runs.
 Download speed in Lambda: about 12–16 MB/s from eu-central-1 and 28 MB/s from us-east-1 with 6 threads. Decoding
 is CPU-bound (40–100 ms a field with 6 threads on 0.6–1.2 vCPU, against 6 ms on a laptop core).
 
+## The forecast record
+
+`ingest/record.py`, its own Lambda (`skieratlas-ingest-record`) started every 20 minutes: each new run of each
+deterministic model, as 2 m temperature at every SNOTEL station in Ski Atlas's points list, one file a run under
+`cache/_domain/models/<model>/record/`. It's what Ski Atlas's temperature correction will learn from in place
+of Open-Meteo's Previous Runs API (the plan's Phase 4): the bucket keeps only each model's newest run, so past
+runs have to be kept as they come. The values are the ingest's own, the same the forecast files have.
+
 ## Deploying
 
 Only the owner deploys. The **Deploy** workflow (`.github/workflows/deploy.yml`) builds the Lambda's image on

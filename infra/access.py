@@ -57,20 +57,23 @@ def access_program(pulumi_login, github_token):
                                 'Condition': {'StringEquals': {f'{GITHUB_OIDC}:aud': 'sts.amazonaws.com',
                                                                f'{GITHUB_OIDC}:sub': subject}}}]}))
         # What a deploy may touch: the ingest stack's own resources, by name (config.NAME: its image repository,
-        # function, role and log group), and nothing else in the account. Reading is allowed broadly (Pulumi
+        # function, role and log group; the record's function, log group and schedule, named {NAME}-*, which
+        # Ski Atlas's own names, skieratlas-api and the rest, don't match), and nothing else in the account. Reading is allowed broadly (Pulumi
         # reads what it manages). The role's own name is outside config.NAME, so a deploy can't change it.
         # A new kind of resource in program.py needs its actions added here, then `access.py deploy`.
         name = config.NAME
         aws.iam.RolePolicy('deploy-access', role=role.name, policy=json.dumps({'Version': '2012-10-17', 'Statement': [
             {'Sid': 'Read', 'Effect': 'Allow', 'Resource': '*', 'Action': [
                 'ecr:GetAuthorizationToken', 'ecr:DescribeRepositories', 'lambda:List*', 'lambda:GetAccountSettings',
-                'logs:Describe*', 'iam:Get*', 'iam:List*']},
+                'logs:Describe*', 'iam:Get*', 'iam:List*', 'events:Describe*', 'events:List*']},
             {'Sid': 'Images', 'Effect': 'Allow', 'Action': 'ecr:*',
              'Resource': f'arn:aws:ecr:{region}:{acct}:repository/{name}'},
             {'Sid': 'Function', 'Effect': 'Allow', 'Action': 'lambda:*',
-             'Resource': [f'arn:aws:lambda:{region}:{acct}:function:{name}', f'arn:aws:lambda:{region}:{acct}:function:{name}:*']},
+             'Resource': [f'arn:aws:lambda:{region}:{acct}:function:{n}{s}' for n in (name, f'{name}-*') for s in ('', ':*')]},
             {'Sid': 'Logs', 'Effect': 'Allow', 'Action': 'logs:*',
-             'Resource': [f'arn:aws:logs:{region}:{acct}:log-group:/aws/lambda/{name}', f'arn:aws:logs:{region}:{acct}:log-group:/aws/lambda/{name}:*']},
+             'Resource': [f'arn:aws:logs:{region}:{acct}:log-group:/aws/lambda/{n}{s}' for n in (name, f'{name}-*') for s in ('', ':*')]},
+            {'Sid': 'Schedule', 'Effect': 'Allow', 'Action': 'events:*',
+             'Resource': f'arn:aws:events:{region}:{acct}:rule/{name}-*'},
             {'Sid': 'OwnRole', 'Effect': 'Allow', 'Resource': f'arn:aws:iam::{acct}:role/{name}', 'Action': [
                 'iam:CreateRole', 'iam:DeleteRole', 'iam:UpdateRole', 'iam:UpdateAssumeRolePolicy', 'iam:TagRole',
                 'iam:UntagRole', 'iam:PutRolePolicy', 'iam:DeleteRolePolicy', 'iam:PassRole']},

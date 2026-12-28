@@ -175,9 +175,11 @@ def current(source=None):
     return {'run': int(meta['last_run_initialisation_time']), 'modified': int(meta['last_run_modification_time'])}
 
 
-def build(points, now_s, source=None, workers=8):
+def build(points, now_s, source=None, workers=8, only=None):
     """Every point's hourly forecast from the current run: hours from PAST_H before now to the end of the data.
-    points: [{id, lat, lon, elevM}]. Returns {run, modified, start, hours, points: {id: {...}}, missing}.
+    points: [{id, lat, lon, elevM}]; only: the stored fields to read (all by default; the record reads just
+    temperature_2m), and what can be made from them is written. Returns {run, modified, start, hours, points:
+    {id: {...}}, missing}.
     Raises RuntimeError if the bucket changed run while it was read (the caller tries again)."""
     src = source or Source()
     meta = src.meta()
@@ -194,8 +196,9 @@ def build(points, now_s, source=None, workers=8):
         else:
             cells[p['id']] = c
     unique = sorted({(x, y) for x, y, _ in cells.values()})
+    stored = [v for v in STORED if only is None or v in only]
     with ThreadPoolExecutor(workers) as ex:
-        read = dict(zip(STORED, ex.map(lambda v: src.series(v, unique, hours), STORED)))
+        read = dict(zip(stored, ex.map(lambda v: src.series(v, unique, hours), stored)))
     after = src.meta()
     if after.get('last_run_modification_time') != meta.get('last_run_modification_time'):
         raise RuntimeError('the bucket changed run while it was read')
@@ -204,16 +207,19 @@ def build(points, now_s, source=None, workers=8):
         if p['id'] not in cells:
             continue
         x, y, cell_elev = cells[p['id']]
-        s = {v: read[v][(x, y)] for v in STORED}
-        t = s['temperature_2m'] + (f32(cell_elev) - f32(p['elevM'])) * LAPSE
-        s['temperature_2m'] = t
-        s['apparent_temperature'] = apparent_temperature(t, s['relative_humidity_2m'], s['wind_speed_10m'],
-                                                         s['shortwave_radiation'])
+        s = {v: read[v][(x, y)] for v in stored}
+        if 'temperature_2m' in s:
+            s['temperature_2m'] = s['temperature_2m'] + (f32(cell_elev) - f32(p['elevM'])) * LAPSE
+        if all(v in s for v in ('temperature_2m', 'relative_humidity_2m', 'wind_speed_10m', 'shortwave_radiation')):
+            s['apparent_temperature'] = apparent_temperature(s['temperature_2m'], s['relative_humidity_2m'],
+                                                             s['wind_speed_10m'], s['shortwave_radiation'])
         lat, lon = grid.coords(x, y)
         out[p['id']] = {
             'cell': [x, y], 'cellElevM': cell_elev, 'latitude': f32_text(lat), 'longitude': f32_text(lon),
-            'hourly': {var: [json_number(v, dec) for v in to_site(var, s[var])] for var, (dec, _) in OUTPUT.items()},
+            'hourly': {var: [json_number(v, dec) for v in to_site(var, s[var])]
+                       for var, (dec, _) in OUTPUT.items() if var in s},
         }
     return {'model': MODEL, 'run': int(meta['last_run_initialisation_time']),
             'modified': int(meta['last_run_modification_time']), 'start': start_h * 3600, 'hours': len(hours),
-            'units': {var: unit for var, (_, unit) in OUTPUT.items()}, 'points': out, 'missing': missing}
+            'units': {var: unit for var, (_, unit) in OUTPUT.items() if only is None or var in only},
+            'points': out, 'missing': missing}

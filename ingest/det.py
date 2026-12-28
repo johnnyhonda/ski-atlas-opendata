@@ -387,7 +387,12 @@ class Source:
         return out, float(r.scale_factor)
 
 
-def read(src, domains, metas, cells, start, end, workers):
+def reads_of(dom, only):
+    """The stored fields read from a domain: all, or those in `only`"""
+    return {v: k for v, k in DOMAINS[dom]['reads'].items() if only is None or v in only}
+
+
+def read(src, domains, metas, cells, start, end, workers, only=None):
     """Every stored series the domains need, for each domain's cells: {dom: {var: {'start', 'dt', 'scale',
     cell: values}}}, each padded as its interpolation needs for target hours [start, end)."""
     plan = {}
@@ -397,7 +402,7 @@ def read(src, domains, metas, cells, start, end, workers):
         mine = sorted({c[:2] for c in cells[d].values() if c is not None})
         if not mine:
             continue
-        for var, kind in DOMAINS[d]['reads'].items():
+        for var, kind in reads_of(d, only).items():
             if kind is None and dt != 3600:
                 raise RuntimeError(f'{d} is no longer hourly ({dt} s): its {var} needs an interpolation')
             s, e = padded_range(kind, start, end, dt) if kind else (start, end)
@@ -420,11 +425,11 @@ def read(src, domains, metas, cells, start, end, workers):
     return out
 
 
-def domain_hourly(dom, xy, series, hours):
+def domain_hourly(dom, xy, series, hours, only=None):
     """GenericReader.readAndInterpolate for each stored field of one domain at one cell, on the target hours (SI)."""
     res = {}
     latlon = DOMAINS[dom]['grid'].coords(*xy)
-    for var, kind in DOMAINS[dom]['reads'].items():
+    for var, kind in reads_of(dom, only).items():
         s = series[var]
         low = s[xy]
         if kind is None:
@@ -451,12 +456,13 @@ def _version(domains, metas):
             'domains': {DOMAINS[d]['path']: int(metas[d]['last_run_initialisation_time']) for d in domains}}
 
 
-def build(model, domains, combine, points, now_s, source=None, workers=32):
+def build(model, domains, combine, points, now_s, source=None, workers=32, only=None):
     """Every point's hourly forecast for one model, from PAST_H before now to the last hour with data.
     domains: the bucket domains it reads, its main one first (the one that covers every point and sets its run);
     combine(hourly: {dom: {var: SI values} or None}, cells: {dom: cell or None}, elev) -> {var: SI values}.
     Returns {model, run, modified, domains, start, hours, units, points: {id: {...}}, missing}. Raises
-    RuntimeError if the bucket changed run while it was read (the caller tries again)."""
+    RuntimeError if the bucket changed run while it was read (the caller tries again). only: the stored fields to
+    read (all by default; the record reads just temperature_2m), and what can be made from them is written."""
     src = source or Source()
     metas = {d: src.meta(d) for d in domains}
     start_h = int(now_s) // 3600 - PAST_H
@@ -467,7 +473,7 @@ def build(model, domains, combine, points, now_s, source=None, workers=32):
                              ex.map(lambda p: src.cell(d, p['lat'], p['lon'], p['elevM']), points)))
                  for d in domains}
     missing = [p['id'] for p in points if cells[domains[0]][p['id']] is None]
-    series = read(src, domains, metas, cells, int(hours[0]), int(hours[-1]) + 3600, workers)
+    series = read(src, domains, metas, cells, int(hours[0]), int(hours[-1]) + 3600, workers, only)
     after = {d: src.meta(d) for d in domains}
     changed = [d for d in domains if after[d].get('last_run_modification_time') != metas[d].get('last_run_modification_time')]
     if changed:
@@ -477,7 +483,8 @@ def build(model, domains, combine, points, now_s, source=None, workers=32):
         if p['id'] in missing:
             continue
         pc = {d: cells[d][p['id']] for d in domains}
-        hourly = {d: (domain_hourly(d, pc[d][:2], series[d], hours) if pc[d] is not None else None) for d in domains}
+        hourly = {d: (domain_hourly(d, pc[d][:2], series[d], hours, only)
+                      if pc[d] is not None and d in series else None) for d in domains}
         built[p['id']] = (pc, combine(hourly, pc, p['elevM']))
     # the hours after the last one with any value are dropped (the reader gives null past a file's end)
     last = max([int(np.nonzero(~np.isnan(v))[0].max()) for _, si in built.values() for v in si.values()
