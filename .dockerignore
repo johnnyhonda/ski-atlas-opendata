@@ -1,0 +1,9 @@
+.venv
+.pulumi
+.env
+out
+trial
+tests
+infra
+docs
+**/__pycache__

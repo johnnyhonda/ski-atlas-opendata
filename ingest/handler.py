@@ -1,0 +1,87 @@
+"""The ingest Lambda (docs/plan-replace-open-meteo.md in Ski Atlas, Design 1, 1a and 3a).
+
+Started by Ski Atlas's Lambda, asynchronously, when a model's files are older than its newest run, and
+synchronously by its nightly job before the parity check. Event: {"model": "ncep_nbm_conus", "force": false}.
+
+Reads, in Ski Atlas's data bucket (DATA_BUCKET), under cache/_domain/models/:
+  points.json                         every point, written by Ski Atlas's Lambda: {v, points: [{id, region,
+                                      kind, lat, lon, elevM, tz}]}
+Writes:
+  <model>/<run>/<region>.json         one file per region per run: each point's hourly values as the API
+                                      gives them in Ski Atlas's units, from `start` (UTC epoch seconds)
+  <model>/latest.json                 the newest run written: its files, the points not covered, and when
+Nothing here names a point or a region: they all come from points.json.
+"""
+import hashlib
+import json
+import os
+import time
+from datetime import datetime, timezone
+
+import boto3
+
+from . import nbm
+
+PREFIX = 'cache/_domain/models/'
+FORMAT = 1
+MODELS = {nbm.MODEL: nbm}
+
+
+class Store:
+    def __init__(self, bucket, s3=None):
+        self.bucket, self.s3 = bucket, s3 or boto3.client('s3')
+
+    def get(self, key):
+        try:
+            return self.s3.get_object(Bucket=self.bucket, Key=PREFIX + key)['Body'].read()
+        except self.s3.exceptions.NoSuchKey:
+            return None
+
+    def put(self, key, body):
+        self.s3.put_object(Bucket=self.bucket, Key=PREFIX + key, Body=body, ContentType='application/json')
+
+
+def run_name(epoch):
+    return datetime.fromtimestamp(epoch, timezone.utc).strftime('%Y%m%dT%H%MZ')
+
+
+def ingest(model, store, force=False, now=None):
+    mod = MODELS[model]
+    raw = store.get('points.json')
+    if raw is None:
+        raise RuntimeError(f'no {PREFIX}points.json: Ski Atlas writes it before starting the ingest')
+    points = json.loads(raw)['points']
+    points_hash = hashlib.sha256(raw).hexdigest()[:16]
+    latest = json.loads(store.get(f'{model}/latest.json') or 'null')
+    meta = mod.Source().meta()
+    if (not force and latest and latest.get('format') == FORMAT and latest.get('pointsHash') == points_hash
+            and latest.get('modified') == int(meta['last_run_modification_time'])):
+        return {'model': model, 'skipped': 'already has this run', 'run': latest['run']}
+    t0 = time.time()
+    for attempt in range(3):
+        try:
+            built = mod.build(points, now or time.time())
+            break
+        except RuntimeError:
+            if attempt == 2:
+                raise
+            time.sleep(20)
+    run = run_name(built['run'])
+    files = {}
+    for region in sorted({p['region'] for p in points}):
+        ids = [p['id'] for p in points if p['region'] == region and p['id'] in built['points']]
+        body = {'format': FORMAT, 'model': model, 'run': built['run'], 'start': built['start'], 'hours': built['hours'],
+                'units': built['units'], 'points': {i: built['points'][i] for i in ids}}
+        key = f'{model}/{run}/{region}.json'
+        store.put(key, json.dumps(body, separators=(',', ':')))
+        files[region] = PREFIX + key
+    summary = {'format': FORMAT, 'model': model, 'run': built['run'], 'modified': built['modified'],
+               'start': built['start'], 'hours': built['hours'], 'files': files, 'missing': built['missing'],
+               'pointsHash': points_hash, 'points': len(points), 'ingested': int(time.time()),
+               'seconds': round(time.time() - t0, 1)}
+    store.put(f'{model}/latest.json', json.dumps(summary, separators=(',', ':')))
+    return {k: summary[k] for k in ('model', 'run', 'points', 'missing', 'seconds')}
+
+
+def handler(event, context):
+    return ingest(event.get('model', nbm.MODEL), Store(os.environ['DATA_BUCKET']), force=bool(event.get('force')))

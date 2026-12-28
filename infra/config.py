@@ -1,0 +1,16 @@
+"""The ingest stack's settings. The bucket, account and tag are Ski Atlas's (its domain.config.ts): the ingest
+writes into Ski Atlas's data bucket, in the same account, and its costs show under Ski Atlas's tag."""
+ACCOUNT = 'REDACTED'
+REGION = 'us-east-1'
+PROFILE = 'johnnyhonda'
+DATA_BUCKET = 'skieratlas-data-REDACTED'
+PREFIX = 'cache/_domain/models/'
+NAME = 'skieratlas-ingest'
+TAG = {'app': 'skieratlas'}
+# Pulumi Cloud: this repo's own project and stack (its token in the git-ignored .env, never printed)
+PROJECT = 'skieratlas-ingest'
+STACK = 'prod'
+PULUMI_VERSION = '3.283.0'
+# Measured in Phase 0: the ensembles' decode is CPU-bound and peaked at 822 MB at 1024 MB; NBM takes a minute
+MEMORY_MB = 1536
+TIMEOUT_S = 900
