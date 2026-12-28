@@ -87,14 +87,15 @@ class Grid:
         lat, lon = self.proj.inverse(f32(x) * self.dx + self.origin[0], f32(y) * self.dy + self.origin[1])
         return lat, f32((lon + 180) % 360 - 180)
 
-    def cell(self, lat, lon, elev, hsurf):
-        """The API's cell (docs/mathematics.md, 5): (x, y, cell elevation), or None off the grid."""
+    def cell(self, lat, lon, elev, hsurf_window):
+        """The API's cell (docs/mathematics.md, 5): (x, y, cell elevation), or None off the grid.
+        hsurf_window(y0, y1, x0, x1) reads that part of HSURF."""
         c = self.xy(lat, lon)
         if c is None:
             return None
         x, y = c
         xs, ys = range(max(0, x - 1), min(NX, x + 2)), range(max(0, y - 1), min(NY, y + 2))
-        block = hsurf[ys.start:ys.stop, xs.start:xs.stop]
+        block = hsurf_window(ys.start, ys.stop, xs.start, xs.stop)
         centre = block[y - ys.start, x - xs.start]
         if abs(centre - elev) <= 100:
             return x, y, float(centre)
@@ -134,8 +135,9 @@ def to_site(var, v):
 
 
 class Source:
-    """The bucket, read anonymously. HSURF is kept between runs of a warm Lambda."""
-    _hsurf = None
+    """The bucket, read anonymously. The parts of HSURF read (each point's 3x3 cells: the whole grid takes
+    40 s) are kept between runs of a warm Lambda."""
+    _hsurf = {}
 
     def __init__(self, fs=None):
         self.fs = fs or fsspec.filesystem('s3', anon=True)
@@ -143,11 +145,12 @@ class Source:
     def meta(self):
         return json.loads(self.fs.cat_file(f'{BUCKET}/static/meta.json'))
 
-    def hsurf(self):
-        if Source._hsurf is None:
+    def hsurf_window(self, y0, y1, x0, x1):
+        k = (y0, y1, x0, x1)
+        if k not in Source._hsurf:
             r = omfiles.OmFileReader.from_fsspec(self.fs, f'{BUCKET}/static/HSURF.om')
-            Source._hsurf = r.read_array((slice(0, NY), slice(0, NX)))
-        return Source._hsurf
+            Source._hsurf[k] = r.read_array((slice(y0, y1), slice(x0, x1)))
+        return Source._hsurf[k]
 
     def series(self, var, cells, hours):
         """{cell: float32 values at each hour since the epoch} for one variable, NaN where the bucket has none.
@@ -184,13 +187,12 @@ def build(points, now_s, source=None, workers=8, only=None):
     src = source or Source()
     meta = src.meta()
     grid = Grid()
-    hsurf = src.hsurf()
     start_h = int(now_s) // 3600 - PAST_H
     end_h = int(meta['data_end_time']) // 3600
     hours = list(range(start_h, end_h + 1))
     cells, missing = {}, []
     for p in points:
-        c = grid.cell(p['lat'], p['lon'], p['elevM'], hsurf)
+        c = grid.cell(p['lat'], p['lon'], p['elevM'], src.hsurf_window)
         if c is None:
             missing.append(p['id'])
         else:
