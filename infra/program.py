@@ -8,12 +8,14 @@ import pulumi
 import pulumi_aws as aws
 import pulumi_docker_build as docker_build
 
-from config import ACCOUNT, DATA_BUCKET, MEMORY_MB, NAME, PREFIX, REGION, TIMEOUT_S
+from config import DATA_BUCKET_PREFIX, MEMORY_MB, NAME, PREFIX, REGION, TIMEOUT_S
 
 ROOT = Path(__file__).resolve().parent.parent
 
 
 def program():
+    # The bucket's name ends in the account id, read from the deploying credentials rather than kept in the repo
+    DATA_BUCKET = f'{DATA_BUCKET_PREFIX}{aws.get_caller_identity().account_id}'
     repo = aws.ecr.Repository('ingest', name=NAME, image_tag_mutability='MUTABLE', force_delete=True)
     aws.ecr.LifecyclePolicy('ingest-images', repository=repo.name, policy=json.dumps({'rules': [{
         'rulePriority': 1, 'description': 'keep the last 3 images',

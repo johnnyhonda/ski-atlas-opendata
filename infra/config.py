@@ -1,9 +1,10 @@
-"""The ingest stack's settings. The bucket, account and tag are Ski Atlas's (its domain.config.ts): the ingest
-writes into Ski Atlas's data bucket, in the same account, and its costs show under Ski Atlas's tag."""
-ACCOUNT = 'REDACTED'
+"""The ingest stack's settings. The bucket and tag are Ski Atlas's (its domain.config.ts): the ingest writes into
+Ski Atlas's data bucket, in the same account, and its costs show under Ski Atlas's tag. No account id is kept
+here: program.py reads it from the AWS profile at deploy time."""
 REGION = 'us-east-1'
 PROFILE = 'johnnyhonda'
-DATA_BUCKET = 'skieratlas-data-REDACTED'
+# Ski Atlas's data bucket is this prefix followed by the account id
+DATA_BUCKET_PREFIX = 'skieratlas-data-'
 PREFIX = 'cache/_domain/models/'
 NAME = 'skieratlas-ingest'
 TAG = {'app': 'skieratlas'}
