@@ -49,9 +49,9 @@ arithmetic.
 
 ## 2. Numerics: Float32, rounding and storage
 
-**Float32.** Write $\operatorname{fl}(x)$ for $x$ rounded to the nearest Float32. Open-Meteo works in Float32
+**Float32.** Write $\mathrm{fl}(x)$ for $x$ rounded to the nearest Float32. Open-Meteo works in Float32
 throughout, so we do too. A product such as $a \cdot b + c$ is
-$\operatorname{fl}(\operatorname{fl}(a b) + c)$ unless the compiler fuses it (Section 12.2). Transcendental
+$\mathrm{fl}(\mathrm{fl}(a b) + c)$ unless the compiler fuses it (Section 12.2). Transcendental
 functions ($\exp$, $\sin$, $\cos$, $\arccos$, $\arctan$) are computed in Float64 and rounded to Float32. That
 matched the API on every value tested.
 
@@ -61,14 +61,14 @@ matched the API on every value tested.
 \pi_{32} = 3.14159250259\ldots \;<\; \pi = 3.14159265358\ldots
 ```
 
-Degrees become radians as $\operatorname{fl}(x \cdot \pi_{32} / 180)$, in that order. The solar code
-(Section 10) uses $\pi_{32}$. The NumPy-based scripts use $\operatorname{fl}(\pi)$, which matched where they
+Degrees become radians as $\mathrm{fl}(x \cdot \pi_{32} / 180)$, in that order. The solar code
+(Section 10) uses $\pi_{32}$. The NumPy-based scripts use $\mathrm{fl}(\pi)$, which matched where they
 use it.
 
 **Rounding.** C's `roundf` and Swift's `rounded()` round halves away from zero:
 
 ```math
-\operatorname{roundf}(x) = \operatorname{sgn}(x)\,\left\lfloor \lvert x \rvert + \tfrac{1}{2} \right\rfloor .
+\mathrm{roundf}(x) = \mathrm{sgn}(x)\,\left\lfloor \lvert x \rvert + \tfrac{1}{2} \right\rfloor .
 ```
 
 (Python's `round` rounds halves to even, so it is never used for these steps.)
@@ -77,7 +77,7 @@ use it.
 Storing and reading back a value $v$ gives
 
 ```math
-Q_s(v) = \frac{\operatorname{roundf}(s\,v)}{s}, \qquad Q_s(\text{NaN}) = \text{NaN}.
+Q_s(v) = \frac{\mathrm{roundf}(s\,v)}{s}, \qquad Q_s(\text{NaN}) = \text{NaN}.
 ```
 
 The scale factors that matter here are $s = 10$ for precipitation (steps of 0.1 mm) and $s = 20$ for
@@ -90,7 +90,7 @@ the values (Section 7.4).
 **Elevation.** Ski Atlas asks for each point with its elevation in metres, rounded from feet:
 
 ```math
-z = \operatorname{round}(0.3048 \cdot z_{\text{ft}}).
+z = \mathrm{round}(0.3048 \cdot z_{\text{ft}}).
 ```
 
 Every elevation-dependent step below uses this $z$, not a terrain model.
@@ -119,8 +119,8 @@ its centre's coordinates. The cell choice in Section 5 uses both.
 With first cell $(\varphi_0, \lambda_0)$ and spacing $(\Delta\varphi, \Delta\lambda)$:
 
 ```math
-x = \operatorname{roundf}\!\left(\frac{\lambda - \lambda_0}{\Delta\lambda}\right), \qquad
-y = \operatorname{roundf}\!\left(\frac{\varphi - \varphi_0}{\Delta\varphi}\right), \qquad
+x = \mathrm{roundf}\!\left(\frac{\lambda - \lambda_0}{\Delta\lambda}\right), \qquad
+y = \mathrm{roundf}\!\left(\frac{\varphi - \varphi_0}{\Delta\varphi}\right), \qquad
 (\varphi_{x,y},\ \lambda_{x,y}) = (\varphi_0 + y\,\Delta\varphi,\ \lambda_0 + x\,\Delta\lambda).
 ```
 
@@ -160,7 +160,7 @@ X = R\,\rho\,\sin\theta, \qquad Y = R\,(\rho_0 - \rho\cos\theta).
 **Inverse** (for $n > 0$), with $\xi = X/R$, $\eta = Y/R$:
 
 ```math
-\theta = \operatorname{atan2}(\xi,\ \rho_0 - \eta), \qquad
+\theta = \mathrm{atan2}(\xi,\ \rho_0 - \eta), \qquad
 \rho = \sqrt{\xi^2 + (\rho_0 - \eta)^2}, \qquad
 \varphi = 2\arctan\!\left( (F/\rho)^{1/n} \right) - \frac{\pi}{2}, \qquad
 \lambda = \lambda_c + \frac{\theta}{n}.
@@ -171,8 +171,8 @@ $R = 6371200$ m. The grid is $2345 \times 1597$ cells of $\Delta = 2539.7$ m, an
 $19.229°$ N, $233.723° - 360°$ E. With $(X_0, Y_0)$ the forward projection of that first cell:
 
 ```math
-x = \operatorname{roundf}\!\left(\frac{X - X_0}{\Delta}\right), \qquad
-y = \operatorname{roundf}\!\left(\frac{Y - Y_0}{\Delta}\right).
+x = \mathrm{roundf}\!\left(\frac{X - X_0}{\Delta}\right), \qquad
+y = \mathrm{roundf}\!\left(\frac{Y - Y_0}{\Delta}\right).
 ```
 
 `trial/nbm_parity.py` (`Lcc`, `Grid`).
@@ -197,14 +197,14 @@ coordinates:
 ```
 
 ```math
-\lambda' = -\operatorname{atan2}(y_2,\ x_2), \qquad \varphi' = -\arcsin(z_2) \qquad \text{(converted to degrees)}.
+\lambda' = -\mathrm{atan2}(y_2,\ x_2), \qquad \varphi' = -\arcsin(z_2) \qquad \text{(converted to degrees)}.
 ```
 
 The inverse, from rotated $(\lambda', \varphi')$ in radians:
 
 ```math
 \varphi = -\arcsin\!\big(\cos\vartheta\sin\varphi' - \cos\lambda'\sin\vartheta\cos\varphi'\big), \qquad
-\lambda = -\Big(\operatorname{atan2}\!\big(\sin\lambda',\ \tan\varphi'\sin\vartheta + \cos\lambda'\cos\vartheta\big) - \phi\Big),
+\lambda = -\Big(\mathrm{atan2}\!\big(\sin\lambda',\ \tan\varphi'\sin\vartheta + \cos\lambda'\cos\vartheta\big) - \phi\Big),
 ```
 
 with $\lambda$ brought into $[-180°, 180°)$.
@@ -286,14 +286,14 @@ value is cast to Float32. Open-Meteo's grid (Section 4.1) runs from −90° and 
 array:
 
 ```math
-\text{ECMWF (first column at } 180°\text{)}:\quad v_{x,y} = \operatorname{fl}\big(G_{720 - y,\ x}\big), \qquad
-\text{GEFS (first column at } 0°\text{)}:\quad v_{x,y} = \operatorname{fl}\big(G_{720 - y,\ (x + 720) \bmod 1440}\big).
+\text{ECMWF (first column at } 180°\text{)}:\quad v_{x,y} = \mathrm{fl}\big(G_{720 - y,\ x}\big), \qquad
+\text{GEFS (first column at } 0°\text{)}:\quad v_{x,y} = \mathrm{fl}\big(G_{720 - y,\ (x + 720) \bmod 1440}\big).
 ```
 
 ### 7.2 Temperature
 
 ```math
-T = \operatorname{fl}(v_{2t} - 273.15) \ \ \text{°C}.
+T = \mathrm{fl}(v_{2t} - 273.15) \ \ \text{°C}.
 ```
 
 ### 7.3 Precipitation: de-accumulation
@@ -328,7 +328,7 @@ ECMWF's 6-hourly tail has to become 3-hourly, because Open-Meteo stores the ense
 of operations matters (Section 14):
 
 ```math
-\text{stored run} = Q_s\Big(\operatorname{fill}\big(Q_s(\text{native steps})\big)\Big).
+\text{stored run} = Q_s\Big(\mathrm{fill}\big(Q_s(\text{native steps})\big)\Big).
 ```
 
 The native values are stored (quantized), the missing 3-hourly slots are filled when the run is merged, and
@@ -364,7 +364,7 @@ overwrites only where it has a value, so where it has none (NaN), older runs sho
 $\tau$ and runs $r_1 > r_2 > \dots$ (newest first), the value at $\tau$ comes from
 
 ```math
-\operatorname{owner}(\tau) = \text{the first } r_i \text{ with } \ell_{\min} \le \tau - r_i \le \ell_{\max}(r_i)
+\mathrm{owner}(\tau) = \text{the first } r_i \text{ with } \ell_{\min} \le \tau - r_i \le \ell_{\max}(r_i)
 \ \text{ and } \ (\tau - r_i) \equiv 0 \pmod{3\,\text{h}},
 ```
 
@@ -388,7 +388,7 @@ A stored precipitation value is the amount over $(t_i - \Delta, t_i]$. The hour 
 share of the step containing it:
 
 ```math
-P(t) = u_{i(t)} \cdot \operatorname{fl}\!\left(\frac{3600}{\Delta}\right), \qquad
+P(t) = u_{i(t)} \cdot \mathrm{fl}\!\left(\frac{3600}{\Delta}\right), \qquad
 t_{i(t)} = \Delta \left\lfloor \frac{t - 3600}{\Delta} \right\rfloor + \Delta .
 ```
 
@@ -449,7 +449,7 @@ past the end):
 ```math
 A' = A + 360\,[\,\lvert B - A\rvert > 180 \wedge A < B\,], \qquad
 B' = B + 360\,[\,\lvert B - A\rvert > 180 \wedge A > B\,], \qquad
-\theta(f) = Q_s\big(\operatorname{fmod}(A'(1-f) + B' f,\ 360)\big).
+\theta(f) = Q_s\big(\mathrm{fmod}(A'(1-f) + B' f,\ 360)\big).
 ```
 
 `interpolate()` in `trial/det_parity.py`; `read_hourly()` in `trial/ecmwf_ens_parity.py` for the ensembles.
@@ -632,7 +632,7 @@ U = \sqrt{u^2 + v^2}\quad \text{(Float32)}.
 The meteorological direction (where the wind blows *from*, clockwise from north) is
 
 ```math
-\theta = 180° + \frac{180°}{\pi}\operatorname{atan2}(u, v).
+\theta = 180° + \frac{180°}{\pi}\mathrm{atan2}(u, v).
 ```
 
 The API doesn't call `atan2`. It uses a fast polynomial approximation, so we use the same one to get the same
@@ -654,8 +654,8 @@ evaluated in Horner form with fused multiply–adds, where
 This is an odd polynomial fitted to $\arctan$ on $[-1, 1]$. Then
 
 ```math
-\rho \leftarrow \operatorname{sgn}(\alpha)\tfrac{\pi}{2} - \rho \ \ \text{if } \lvert x \rvert < \lvert y \rvert, \qquad
-\rho \leftarrow \rho + \operatorname{sgn}(y)\,\pi \ \ \text{if } x < 0, \qquad
+\rho \leftarrow \mathrm{sgn}(\alpha)\tfrac{\pi}{2} - \rho \ \ \text{if } \lvert x \rvert < \lvert y \rvert, \qquad
+\rho \leftarrow \rho + \mathrm{sgn}(y)\,\pi \ \ \text{if } x < 0, \qquad
 \theta = \rho \cdot \frac{180}{\pi} + 180 .
 ```
 
@@ -705,7 +705,7 @@ because the API writes wind to one decimal. The production code uses 2.237.
 The API writes each variable with a fixed number of decimals $n$, formatted from Float32 as
 
 ```math
-\operatorname{fmt}_n(v) = \operatorname{sgn}(v) \cdot \frac{\operatorname{roundf}\big(\operatorname{fl}(\lvert v \rvert \cdot 10^n)\big)}{10^n},
+\mathrm{fmt}_n(v) = \mathrm{sgn}(v) \cdot \frac{\mathrm{roundf}\big(\mathrm{fl}(\lvert v \rvert \cdot 10^n)\big)}{10^n},
 ```
 
 written with exactly $n$ digits, and `null` for NaN. Every comparison is between these strings.
