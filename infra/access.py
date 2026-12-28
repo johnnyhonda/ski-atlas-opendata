@@ -4,7 +4,8 @@ can't widen its own access:  .venv/bin/python -I infra/access.py [preview|deploy
 The same arrangement as Ski Atlas's release (its core/infra/access.ts):
   - the IAM role a deploy assumes, trusted only for GitHub's OIDC token from this repository (by its numeric
     ids) in the production environment, and allowed to touch only the ingest stack's own resources
-  - Pulumi Cloud's trust of the same token, for a short-lived personal access token (no stored token)
+  - (Pulumi Cloud's trust of the same token, for a short-lived personal access token, is a rule on Ski Atlas's
+    issuer: Pulumi Cloud keeps one per address)
   - the repository's rules: the production environment accepts runs from main only; main can't be
     force-pushed or deleted; Actions may run only GitHub's own actions and the two named here, pinned to a
     commit; workflows' token is read-only unless a workflow asks for more; a first-time outside contributor's
@@ -27,7 +28,6 @@ sys.path.insert(0, str(HERE))
 import pulumi  # noqa: E402
 import pulumi_aws as aws  # noqa: E402
 import pulumi_github as github  # noqa: E402
-import pulumi_pulumiservice as pulumiservice  # noqa: E402
 from pulumi import automation as auto  # noqa: E402
 
 import config  # noqa: E402
@@ -76,11 +76,9 @@ def access_program(pulumi_login, github_token):
                 'iam:UntagRole', 'iam:PutRolePolicy', 'iam:DeleteRolePolicy', 'iam:PassRole']},
         ]}))
 
-        # Pulumi Cloud: the same token, from the same place, buys a personal access token for the stack's owner
-        pulumiservice.OidcIssuer('github-issuer', organization=pulumi_login, name=f'github-{repository}',
-                                 url=f'https://{GITHUB_OIDC}', max_expiration_seconds=3600,
-                                 policies=[{'decision': 'allow', 'token_type': 'personal', 'user_login': pulumi_login,
-                                            'rules': {'aud': f'urn:pulumi:org:{pulumi_login}', 'sub': subject}}])
+        # Pulumi Cloud: the same token, from the same place, buys a personal access token for the stack's owner.
+        # Pulumi Cloud keeps one issuer per address and Ski Atlas's access stack owns GitHub's, so the trust is a
+        # rule there (its domain.config.ts release.pulumiAlsoTrusts), not a resource here.
 
         # The repository's rules
         gh = github.Provider('github', owner=owner, token=pulumi.Output.secret(github_token))
@@ -92,9 +90,9 @@ def access_program(pulumi_login, github_token):
         github.RepositoryEnvironmentDeploymentPolicy('deploy-environment-branch', repository=repository,
                                                      environment=envr.environment, branch_pattern=config.BRANCH, opts=opts)
         github.ActionsEnvironmentSecret('deploy-role-arn', repository=repository, environment=envr.environment,
-                                        secret_name='AWS_ROLE_ARN', plaintext_value=role.arn, opts=opts)
+                                        secret_name='AWS_ROLE_ARN', value=role.arn, opts=opts)
         github.ActionsEnvironmentSecret('deploy-pulumi-org', repository=repository, environment=envr.environment,
-                                        secret_name='PULUMI_ORG', plaintext_value=pulumi.Output.secret(pulumi_login), opts=opts)
+                                        secret_name='PULUMI_ORG', value=pulumi.Output.secret(pulumi_login), opts=opts)
         github.RepositoryRuleset('main-ruleset', repository=repository, name='main', target='branch', enforcement='active',
                                  conditions={'ref_name': {'includes': ['~DEFAULT_BRANCH'], 'excludes': []}},
                                  rules={'deletion': True, 'non_fast_forward': True},

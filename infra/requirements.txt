@@ -2,4 +2,3 @@ pulumi==3.283.0
 pulumi-aws==7.58.0
 pulumi-docker-build==0.0.23
 pulumi-github==6.15.2
-pulumi-pulumiservice==1.12.0
