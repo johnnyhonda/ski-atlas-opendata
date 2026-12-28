@@ -23,7 +23,8 @@ Atlas keeps a switch per model, so it can use Open-Meteo, this, or both side by 
 ## Matching the API
 
 Open-Meteo's code (AGPL-3.0) is read as the reference for what each processing step does; the code here is
-our own. Each trial script names the Open-Meteo files it follows. The parity test compares every hour of every
+our own. Each trial script names the Open-Meteo files it follows. The mathematics of every step, with the results, is in
+[docs/mathematics.md](docs/mathematics.md). The parity test compares every hour of every
 variable with the API and reports any value that differs.
 
 ## Trial
