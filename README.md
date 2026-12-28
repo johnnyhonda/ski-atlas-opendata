@@ -3,8 +3,8 @@
 Builds the weather-model point data [Ski Atlas](https://github.com/johnnyhonda/ski-atlas) uses, from public
 open data instead of the Open-Meteo API, with the same values the API returns.
 
-Status: **Phase 1**: the NBM ingest is built and matches the API on every value tested; the other models
-are at the trial stage. The plan, its requirements and the results so far are in Ski Atlas's
+Status: **Phase 2**: the NBM, ECMWF, GFS and GEM ingests are built and match the API on every value tested;
+the ensembles are at the trial stage. The plan, its requirements and the results so far are in Ski Atlas's
 [docs/plan-replace-open-meteo.md](https://github.com/johnnyhonda/ski-atlas/blob/main/docs/plan-replace-open-meteo.md).
 
 ## Why a separate repo
@@ -27,6 +27,20 @@ Open-Meteo's code (AGPL-3.0) is read as the reference for what each processing s
 our own. Each trial script names the Open-Meteo files it follows. The mathematics of every step, with the results, is in
 [docs/mathematics.md](docs/mathematics.md). The parity test compares every hour of every
 variable with the API and reports any value that differs.
+
+## Parity tests
+
+Each takes a Ski Atlas points list (its build's `.build/lambda/points.json`), builds every point from the bucket
+with the ingest's own code, asks the API Ski Atlas's own request for each, and exits 1 on any value that differs:
+
+```sh
+.venv/bin/python -I tests/parity_nbm.py <points.json>   # NBM
+.venv/bin/python -I tests/parity_det.py <points.json>   # ECMWF, GFS and GEM, in one request a point
+.venv/bin/python -I tests/det_snapshots.py out/det/<snapshot>   # offline: the trial's saved reads and replies
+```
+
+On 2026-12-28 parity_det.py matched all 85 points: 1,010,820 values (ECMWF 353,430, GFS 416,160, GEM 241,230),
+units included.
 
 ## Trial
 

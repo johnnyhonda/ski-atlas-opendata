@@ -626,7 +626,8 @@ radiation itself, but apparent temperature uses it above 550 W/m² (Section 12.3
 
 The declination $\delta$ and the equation of time $E$ (minutes) come from NREL's Solar Position Algorithm
 (Reda & Andreas), with $\Delta T = 60$ s. We take its terms from pvlib's implementation of the same
-algorithm. The equation of time is
+algorithm; the ingest reads the samples below from a table computed once that way (`ingest/spa_table.json`,
+`tools/spa_table.py`, whose `--check` recomputes every sample). The equation of time is
 
 ```math
 E = 4\big(M - 0.0057183 - \alpha + \Delta\psi \cos\varepsilon\big) \ \text{min}, \qquad

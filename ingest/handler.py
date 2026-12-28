@@ -1,15 +1,20 @@
 """The ingest Lambda (docs/plan-replace-open-meteo.md in Ski Atlas, Design 1, 1a and 3a).
 
 Started by Ski Atlas's Lambda, asynchronously, when a model's files are older than its newest run, and
-synchronously by its nightly job before the parity check. Event: {"model": "ncep_nbm_conus", "force": false}.
+synchronously by its nightly job before the parity check. Event: {"model": "ncep_nbm_conus", "force": false};
+the models: ncep_nbm_conus (ingest/nbm.py), ecmwf_ifs025 (ecmwf.py), gfs_global (gfs.py), gem_seamless (gem.py).
 
 Reads, in Ski Atlas's data bucket (DATA_BUCKET), under cache/_domain/models/:
   points.json                         every point, written by Ski Atlas's Lambda: {v, points: [{id, region,
                                       kind, lat, lon, elevM, tz}]}
 Writes:
-  <model>/<run>/<region>.json         one file per region per run: each point's hourly values as the API
+  <model>/<run>-<modified>/<region>.json
+                                      one file per region per version of a run (the bucket's modification
+                                      time: a run can be added to, and a model read from several domains
+                                      changes with each): each point's hourly values as the API
                                       gives them in Ski Atlas's units, from `start` (UTC epoch seconds)
-  <model>/latest.json                 the newest run written: its files, the points not covered, and when
+  <model>/latest.json                 the newest run written: its files, the points not covered, and when;
+                                      for a model read from several domains, each domain's run (domains)
 Nothing here names a point or a region: they all come from points.json.
 """
 import hashlib
@@ -20,11 +25,11 @@ from datetime import datetime, timezone
 
 import boto3
 
-from . import nbm
+from . import ecmwf, gem, gfs, nbm
 
 PREFIX = 'cache/_domain/models/'
 FORMAT = 1
-MODELS = {nbm.MODEL: nbm}
+MODELS = {m.MODEL: m for m in (nbm, ecmwf, gfs, gem)}
 
 
 class Store:
@@ -53,9 +58,9 @@ def ingest(model, store, force=False, now=None):
     points = json.loads(raw)['points']
     points_hash = hashlib.sha256(raw).hexdigest()[:16]
     latest = json.loads(store.get(f'{model}/latest.json') or 'null')
-    meta = mod.Source().meta()
+    now_run = mod.current()
     if (not force and latest and latest.get('format') == FORMAT and latest.get('pointsHash') == points_hash
-            and latest.get('modified') == int(meta['last_run_modification_time'])):
+            and latest.get('modified') == now_run['modified']):
         return {'model': model, 'skipped': 'already has this run', 'run': latest['run']}
     t0 = time.time()
     for attempt in range(3):
@@ -66,7 +71,7 @@ def ingest(model, store, force=False, now=None):
             if attempt == 2:
                 raise
             time.sleep(20)
-    run = run_name(built['run'])
+    run = f"{run_name(built['run'])}-{built['modified']}"   # files of one name never change (Ski Atlas keeps them)
     files = {}
     for region in sorted({p['region'] for p in points}):
         ids = [p['id'] for p in points if p['region'] == region and p['id'] in built['points']]
@@ -76,6 +81,7 @@ def ingest(model, store, force=False, now=None):
         store.put(key, json.dumps(body, separators=(',', ':')))
         files[region] = PREFIX + key
     summary = {'format': FORMAT, 'model': model, 'run': built['run'], 'modified': built['modified'],
+               **({'domains': built['domains']} if 'domains' in built else {}),
                'start': built['start'], 'hours': built['hours'], 'files': files, 'missing': built['missing'],
                'pointsHash': points_hash, 'points': len(points), 'ingested': int(time.time()),
                'seconds': round(time.time() - t0, 1)}
@@ -84,4 +90,6 @@ def ingest(model, store, force=False, now=None):
 
 
 def handler(event, context):
+    if event.get('model', nbm.MODEL) not in MODELS:
+        raise ValueError(f'unknown model {event.get("model")!r}: one of {", ".join(MODELS)}')
     return ingest(event.get('model', nbm.MODEL), Store(os.environ['DATA_BUCKET']), force=bool(event.get('force')))

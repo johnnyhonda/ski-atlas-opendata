@@ -169,6 +169,12 @@ class Source:
         return out
 
 
+def current(source=None):
+    """The run the model would be built from now: {run, modified}."""
+    meta = (source or Source()).meta()
+    return {'run': int(meta['last_run_initialisation_time']), 'modified': int(meta['last_run_modification_time'])}
+
+
 def build(points, now_s, source=None, workers=8):
     """Every point's hourly forecast from the current run: hours from PAST_H before now to the end of the data.
     points: [{id, lat, lon, elevM}]. Returns {run, modified, start, hours, points: {id: {...}}, missing}.
