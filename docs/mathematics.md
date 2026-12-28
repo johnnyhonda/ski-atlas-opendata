@@ -178,9 +178,19 @@ rounds. Those steps are what this document reproduces.
 
 ## 1. What "exact" means
 
-For a model run $r$, a point $p$, an hour $t$, a variable $v$ and an ensemble member $m$, let
-$y^{\mathrm{API}}$ be the number the API writes in its JSON reply and $y^{\mathrm{ours}}$ the number we
-write, both indexed by $(r, p, t, v, m)$. The requirement is
+Every number the API returns is picked out by five things, which this document writes as indices:
+
+| Index | What it is | Example |
+|---|---|---|
+| $r$ | The **model run**: which forecast, named by its start time (Section 0.1). A newer run gives different numbers for the same hour. | The NBM run of 2026-12-28 02:00 UTC |
+| $p$ | The **point**: a place Ski Atlas asks about, given as latitude, longitude and elevation (Section 3). | Steamboat's resort point |
+| $t$ | The **hour**: the forecast time a value is for, one per hour across the reply (the past day and 16 days ahead). | 2026-12-29 15:00 UTC |
+| $v$ | The **variable**: what is measured, in the units Ski Atlas asks for (Section 0.5). | 2 m temperature in °F |
+| $m$ | The **ensemble member** (Section 0.3). A deterministic model has just one, so $m$ can be ignored for it. | GEFS member 12 |
+
+So $y_{r,p,t,v,m}$ is a single number: say, the 2 m temperature at Steamboat at 15:00 UTC on 29 December in
+the NBM run of 02:00 UTC that day. Let $y^{\mathrm{API}}$ be the number the API writes in its JSON reply and
+$y^{\mathrm{ours}}$ the number we write. The requirement is
 
 ```math
 y^{\text{ours}}_{r,p,t,v,m} = y^{\text{API}}_{r,p,t,v,m} \quad \text{for every } (r,p,t,v,m),
@@ -374,18 +384,20 @@ or below the point. The API searches the $3 \times 3$ block around the nearest c
 elevation best matches the requested $z$, charging for distance. Let $(x_c, y_c)$ be the nearest cell and
 $h_{x,y}$ the model surface elevation (the domain's `static/HSURF.om`).
 
-1. If $\lvert h_{x_c,y_c} - z \rvert \le 100$ m, use the nearest cell.
-2. Otherwise start with $d^{\ast} = \lvert h_{x_c,y_c} - z \rvert$ (the nearest cell, with no distance
-   charge) and, for each cell $k$ in the block whose $h_k$ is a number and $h_k > -999$ (sea cells are
-   skipped), compute
+**Step 1.** If $\lvert h_{x_c,y_c} - z \rvert \le 100$ m, use the nearest cell.
 
-   ```math
-   \ell_k = 111 \sqrt{(\varphi_k - \varphi)^2 + (\lambda_k - \lambda)^2} \ \ \text{km}, \qquad
-   d_k = \underbrace{\lvert h_k - z \rvert}_{0 \text{ if } h_k \ge 9999} + 30\,\ell_k .
-   ```
+**Step 2.** Otherwise start with $d^{\ast} = \lvert h_{x_c,y_c} - z \rvert$ (the nearest cell, with no distance
+charge) and, for each cell $k$ in the block whose $h_k$ is a number and $h_k > -999$ (sea cells are
+skipped), compute
 
-   Take cell $k$ if $d_k < d^{\ast}$ and $\ell_k < 50$ km, and then set $d^{\ast} = d_k$.
-3. If no cell was taken, or $d^{\ast} > 1500$, use the nearest cell.
+```math
+\ell_k = 111 \sqrt{(\varphi_k - \varphi)^2 + (\lambda_k - \lambda)^2} \ \ \text{km}, \qquad
+d_k = \underbrace{\lvert h_k - z \rvert}_{0 \text{ if } h_k \ge 9999} + 30\,\ell_k .
+```
+
+Take cell $k$ if $d_k < d^{\ast}$ and $\ell_k < 50$ km, and then set $d^{\ast} = d_k$.
+
+**Step 3.** If no cell was taken, or $d^{\ast} > 1500$, use the nearest cell.
 
 Each kilometre away costs 30 m of elevation mismatch. The distance is a flat-earth approximation in degrees,
 with no $\cos\varphi$ factor on longitude, and we keep it that way because the API does. The nearest cell
