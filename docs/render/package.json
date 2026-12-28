@@ -1,0 +1,6 @@
+{
+  "private": true,
+  "type": "module",
+  "description": "Renders docs/mathematics.md to one HTML page with the math pre-rendered by KaTeX.",
+  "dependencies": { "katex": "0.16.11" }
+}
