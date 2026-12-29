@@ -1,7 +1,7 @@
 """The ingest's AWS resources (docs/plan-replace-open-meteo.md in Ski Atlas, Design 3a). Only this stack's own:
-an ECR repository and its image, the Lambda, its role and log group, and the forecast record's Lambda (the same
-image), its log group and its schedule. The role can read and write only the models/ part of Ski Atlas's data
-bucket; Ski Atlas grants it nothing, and can start the ingest but not the record."""
+an ECR repository and its image, the Lambda, its role and log group, and two more Lambdas on the same image, each
+with its log group and schedule: the forecast record and the ensembles. The role can read and write only the models/ part of Ski Atlas's data
+bucket; Ski Atlas grants it nothing, and can start the ingest but not the other two."""
 import json
 from pathlib import Path
 
@@ -9,8 +9,8 @@ import pulumi
 import pulumi_aws as aws
 import pulumi_docker_build as docker_build
 
-from config import (DATA_BUCKET_PREFIX, MEMORY_MB, NAME, PREFIX, RECORD_EVERY, RECORD_NAME, RECORD_TIMEOUT_S, REGION,
-                    TIMEOUT_S)
+from config import (DATA_BUCKET_PREFIX, ENS_EVERY, ENS_NAME, MEMORY_MB, NAME, PREFIX, RECORD_EVERY, RECORD_NAME,
+                    RECORD_TIMEOUT_S, REGION, TIMEOUT_S)
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -37,9 +37,10 @@ def program():
     )
     logs = aws.cloudwatch.LogGroup('ingest-logs', name=f'/aws/lambda/{NAME}', retention_in_days=14)
     record_logs = aws.cloudwatch.LogGroup('record-logs', name=f'/aws/lambda/{RECORD_NAME}', retention_in_days=14)
+    ens_logs = aws.cloudwatch.LogGroup('ens-logs', name=f'/aws/lambda/{ENS_NAME}', retention_in_days=14)
     role = aws.iam.Role('ingest-role', name=NAME, assume_role_policy=json.dumps({'Version': '2012-10-17', 'Statement': [
         {'Effect': 'Allow', 'Principal': {'Service': 'lambda.amazonaws.com'}, 'Action': 'sts:AssumeRole'}]}))
-    aws.iam.RolePolicy('ingest-access', role=role.id, policy=pulumi.Output.all(logs.arn, record_logs.arn).apply(lambda arns: json.dumps({
+    aws.iam.RolePolicy('ingest-access', role=role.id, policy=pulumi.Output.all(logs.arn, record_logs.arn, ens_logs.arn).apply(lambda arns: json.dumps({
         'Version': '2012-10-17', 'Statement': [
             {'Effect': 'Allow', 'Action': ['logs:CreateLogStream', 'logs:PutLogEvents'], 'Resource': [f'{a}:*' for a in arns]},
             {'Effect': 'Allow', 'Action': ['s3:GetObject', 's3:PutObject'],
@@ -76,6 +77,24 @@ def program():
     aws.lambda_.Permission('record-schedule-invoke', action='lambda:InvokeFunction', function=record_fn.name,
                            principal='events.amazonaws.com', source_arn=rule.arn)
     aws.cloudwatch.EventTarget('record-target', rule=rule.name, arn=record_fn.arn)
+    # The ensembles (ingest/ensembles.py): the same image and role, one run at a time, every ENS_EVERY; a start
+    # that runs short of time stops with its fetched runs stored, and the next goes on
+    ens_fn = aws.lambda_.Function(
+        'ens', name=ENS_NAME, role=role.arn, package_type='Image',
+        image_uri=pulumi.Output.concat(repo.repository_url, '@', image.digest),
+        image_config={'commands': ['ingest.ensembles.handler']},
+        architectures=['arm64'], memory_size=MEMORY_MB, timeout=TIMEOUT_S,
+        environment={'variables': {'DATA_BUCKET': DATA_BUCKET}},
+        reserved_concurrent_executions=1,
+        opts=pulumi.ResourceOptions(depends_on=[ens_logs]))
+    aws.lambda_.FunctionEventInvokeConfig('ens-async', function_name=ens_fn.name, maximum_retry_attempts=0,
+                                          maximum_event_age_in_seconds=600)
+    ens_rule = aws.cloudwatch.EventRule('ens-schedule', name=ENS_NAME, schedule_expression=ENS_EVERY,
+                                        description='The ensembles: each new run (ingest/ensembles.py)')
+    aws.lambda_.Permission('ens-schedule-invoke', action='lambda:InvokeFunction', function=ens_fn.name,
+                           principal='events.amazonaws.com', source_arn=ens_rule.arn)
+    aws.cloudwatch.EventTarget('ens-target', rule=ens_rule.name, arn=ens_fn.arn)
     pulumi.export('function', fn.name)
     pulumi.export('record', record_fn.name)
+    pulumi.export('ensembles', ens_fn.name)
     pulumi.export('image', image.digest)

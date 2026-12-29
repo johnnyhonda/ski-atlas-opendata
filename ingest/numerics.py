@@ -40,3 +40,18 @@ def json_number(v, decimals):
 def f32_text(v):
     """A Float32 written the shortest way that reads back as the same Float32, as Swift prints it."""
     return float(np.format_float_positional(f32(v), unique=True, trim='-'))
+
+
+def json_numbers(v, decimals):
+    """json_number for a whole Float32 array, the same values: an int for 0 decimals, else the float the API's
+    text parses to (correctly rounded scaled / 10**decimals is the same double), None for NaN."""
+    v = np.asarray(v, dtype=np.float32)
+    ok = np.isfinite(v)
+    if decimals == 0:
+        r = roundf(np.where(ok, v, 0)).astype(np.int64)
+        return [int(x) if k else None for x, k in zip(r.tolist(), ok.tolist())]
+    factor = 10 ** decimals
+    scaled = roundf(np.abs(np.where(ok, v, 0)) * f32(factor)).astype(np.float64)
+    val = scaled / factor
+    val = np.where(v < 0, -val, val)
+    return [x if k else None for x, k in zip(val.tolist(), ok.tolist())]

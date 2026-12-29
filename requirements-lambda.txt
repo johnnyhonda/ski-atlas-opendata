@@ -1,5 +1,6 @@
-# The ingest Lambda's own dependencies: only what ingest/ imports (the trial's eccodes and pvlib are added
-# back when the ensembles and the solar step move into the ingest). Pins match requirements.txt.
+# The ingest Lambda's own dependencies: only what ingest/ imports (pvlib isn't: the solar step reads
+# ingest/spa_table.json, made by tools/spa_table.py). Pins match requirements.txt. eccodeslib is ecCodes itself
+# as a wheel, for the ensembles' GRIB files.
 omfiles==1.2.0
 fsspec==2026.9.0
 s3fs==2026.9.0
@@ -7,3 +8,5 @@ aiobotocore==3.10.0
 botocore==1.43.117
 boto3==1.43.117
 numpy==2.5.5
+eccodes==2.51.0
+eccodeslib==2.50.2.38

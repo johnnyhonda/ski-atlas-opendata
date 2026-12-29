@@ -11,6 +11,11 @@ NAME = 'skieratlas-ingest'
 RECORD_NAME = f'{NAME}-record'
 RECORD_EVERY = 'rate(20 minutes)'   # NBM has a new run every hour: none is missed
 RECORD_TIMEOUT_S = 300
+# the ensembles (ingest/ensembles.py): their own function on a schedule; a new run every 6 hours, complete in the
+# agencies' buckets hours later, so every 15 minutes finds each soon after, and lets a first fetch of several
+# GB go on over a few starts
+ENS_NAME = f'{NAME}-ens'
+ENS_EVERY = 'rate(15 minutes)'
 TAG = {'app': 'skieratlas'}
 # Pulumi Cloud: this repo's own project and stack (its token in the git-ignored .env, never printed)
 PROJECT = 'skieratlas-ingest'

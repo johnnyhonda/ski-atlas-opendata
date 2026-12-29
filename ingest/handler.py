@@ -45,6 +45,11 @@ class Store:
     def put(self, key, body):
         self.s3.put_object(Bucket=self.bucket, Key=PREFIX + key, Body=body, ContentType='application/json')
 
+    get_bytes = get
+
+    def put_bytes(self, key, body):
+        self.s3.put_object(Bucket=self.bucket, Key=PREFIX + key, Body=body, ContentType='application/octet-stream')
+
 
 def run_name(epoch):
     return datetime.fromtimestamp(epoch, timezone.utc).strftime('%Y%m%dT%H%MZ')
@@ -71,6 +76,14 @@ def ingest(model, store, force=False, now=None):
             if attempt == 2:
                 raise
             time.sleep(20)
+    summary = write(model, store, built, points, points_hash, t0)
+    return {k: summary[k] for k in ('model', 'run', 'points', 'missing', 'seconds')}
+
+
+def write(model, store, built, points, points_hash, t0, keep=0):
+    """Write a build: one file per region in a folder of its own, then latest.json. keep > 0 also lists the
+    builds before it (newest first, up to keep) in latest.json as `previous`, so a reader can pick the build
+    of an older run (the ensembles' parity check, when the API is behind the agencies' files)."""
     run = f"{run_name(built['run'])}-{built['modified']}"   # files of one name never change (Ski Atlas keeps them)
     files = {}
     for region in sorted({p['region'] for p in points}):
@@ -85,8 +98,13 @@ def ingest(model, store, force=False, now=None):
                'start': built['start'], 'hours': built['hours'], 'files': files, 'missing': built['missing'],
                'pointsHash': points_hash, 'points': len(points), 'ingested': int(time.time()),
                'seconds': round(time.time() - t0, 1)}
+    if keep:
+        old = json.loads(store.get(f'{model}/latest.json') or 'null')
+        if old and old.get('format') == FORMAT:
+            prev = [{k: old[k] for k in ('run', 'modified', 'start', 'hours', 'files')}] + old.get('previous', [])
+            summary['previous'] = [b for b in prev if b['run'] != built['run']][:keep]
     store.put(f'{model}/latest.json', json.dumps(summary, separators=(',', ':')))
-    return {k: summary[k] for k in ('model', 'run', 'points', 'missing', 'seconds')}
+    return summary
 
 
 def handler(event, context):

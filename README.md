@@ -3,8 +3,8 @@
 Builds the weather-model point data [Ski Atlas](https://github.com/johnnyhonda/ski-atlas) uses, from public
 open data instead of the Open-Meteo API, with the same values the API returns.
 
-Status: **Phase 2**: the NBM, ECMWF, GFS and GEM ingests are built and match the API on every value tested;
-the ensembles are at the trial stage. The plan, its requirements and the results so far are in Ski Atlas's
+Status: **Phase 3**: the NBM, ECMWF, GFS and GEM ingests and both ensembles (ECMWF IFS and GEFS, every
+member) are built and match the API on every value tested. The plan, its requirements and the results so far are in Ski Atlas's
 [docs/plan-replace-open-meteo.md](https://github.com/johnnyhonda/ski-atlas/blob/main/docs/plan-replace-open-meteo.md).
 
 ## Why a separate repo
@@ -37,7 +37,14 @@ with the ingest's own code, asks the API Ski Atlas's own request for each, and e
 .venv/bin/python -I tests/parity_nbm.py <points.json>   # NBM
 .venv/bin/python -I tests/parity_det.py <points.json>   # ECMWF, GFS and GEM, in one request a point
 .venv/bin/python -I tests/det_snapshots.py out/det/<snapshot>   # offline: the trial's saved reads and replies
+.venv/bin/python -I tests/parity_ens.py <points.json>   # the ensembles: one point per region (--all for every point)
 ```
+
+The ensembles' test builds each model as of the run the API serves (its meta.json), keeping the runs it fetches
+in `out/ens-store/` between attempts. On 2026-12-29 it matched one point per region (11): ECMWF ensemble 437,580
+values and GEFS 184,140, every member, units included. That run also showed why each variable is allowed either
+of two runs: Open-Meteo had already served ECMWF's 12z temperature while its precipitation and meta.json were
+still on 06z; every value matched our 06z or 12z build, none neither.
 
 On 2026-12-28 parity_det.py matched all 85 points: 1,010,820 values (ECMWF 353,430, GFS 416,160, GEM 241,230),
 units included.
@@ -191,6 +198,25 @@ deterministic model, as 2 m temperature at every SNOTEL station in Ski Atlas's p
 `cache/_domain/models/<model>/record/`. It's what Ski Atlas's temperature correction will learn from in place
 of Open-Meteo's Previous Runs API (the plan's Phase 4): the bucket keeps only each model's newest run, so past
 runs have to be kept as they come. The values are the ingest's own, the same the forecast files have.
+
+## The ensembles
+
+`ingest/ensembles.py`, its own Lambda (`skieratlas-ingest-ens`) started every 15 minutes: the ECMWF IFS 0.25°
+ensemble (51 members, `ingest/ecmwf_ens.py`) and NOAA GEFS 0.25° (31 members, `ingest/gefs.py`), every member's
+hourly precipitation and 2 m temperature, built from the agencies' own GRIB files (Open-Meteo's bucket has no
+members). The shared steps are in `ingest/ens.py`. For each model, once its newest run is complete in the
+agency's bucket:
+
+- each run the merged series needs is read from the store of runs, `<model>/runs/<run>.npz` in Ski Atlas's data
+  bucket: only the steps that run supplies, at every point's cell, as Open-Meteo stores them (de-accumulated,
+  quantized, gaps filled). Missing steps are fetched (only the two variables' messages, by byte range) and
+  stored. If a start runs short of time it stops with what it fetched kept, and the next start goes on;
+- the runs are merged (the newest with a value wins), read to hourly as the API reads its files, and written
+  like the other models: `<model>/<run>-<modified>/<region>.json` and `<model>/latest.json`, which also lists the
+  previous few builds (`previous`), so Ski Atlas's nightly parity check can take the build of the run Open-Meteo
+  serves, often hours behind the agencies.
+
+Ski Atlas never starts this job; the ensembles arrive on the agencies' clock.
 
 ## Deploying
 
