@@ -9,7 +9,7 @@ PREFIX = 'cache/_domain/models/'
 NAME = 'skieratlas-ingest'
 # the forecast record (ingest/record.py): its own function, so it never takes the ingest's one run at a time
 RECORD_NAME = f'{NAME}-record'
-RECORD_EVERY = 'rate(20 minutes)'   # NBM has a new run every hour: none is missed
+RECORD_EVERY = 'rate(5 minutes)'   # NBM has a new run every hour, sometimes minutes apart: none is missed
 RECORD_TIMEOUT_S = 300
 # the ensembles (ingest/ensembles.py): their own function on a schedule; a new run every 6 hours, complete in the
 # agencies' buckets hours later, so every 15 minutes finds each soon after, and lets a first fetch of several

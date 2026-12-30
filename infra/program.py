@@ -73,7 +73,7 @@ def program():
     aws.lambda_.FunctionEventInvokeConfig('record-async', function_name=record_fn.name, maximum_retry_attempts=0,
                                           maximum_event_age_in_seconds=900)
     rule = aws.cloudwatch.EventRule('record-schedule', name=RECORD_NAME, schedule_expression=RECORD_EVERY,
-                                    description='The forecast record: each new run of each model (ingest/record.py)')
+                                    description='The forecast record: each new NBM run (ingest/record.py)')
     aws.lambda_.Permission('record-schedule-invoke', action='lambda:InvokeFunction', function=record_fn.name,
                            principal='events.amazonaws.com', source_arn=rule.arn)
     aws.cloudwatch.EventTarget('record-target', rule=rule.name, arn=record_fn.arn)

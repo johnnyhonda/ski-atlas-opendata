@@ -191,13 +191,28 @@ after the runs.
 Download speed in Lambda: about 12–16 MB/s from eu-central-1 and 28 MB/s from us-east-1 with 6 threads. Decoding
 is CPU-bound (40–100 ms a field with 6 threads on 0.6–1.2 vCPU, against 6 ms on a laptop core).
 
-## The forecast record
+## Past forecasts, for the temperature correction
 
-`ingest/record.py`, its own Lambda (`skieratlas-ingest-record`) started every 20 minutes: each new run of each
-deterministic model, as 2 m temperature at every SNOTEL station in Ski Atlas's points list, one file a run under
-`cache/_domain/models/<model>/record/`. It's what Ski Atlas's temperature correction will learn from in place
-of Open-Meteo's Previous Runs API (the plan's Phase 4): the bucket keeps only each model's newest run, so past
-runs have to be kept as they come. The values are the ingest's own, the same the forecast files have.
+Ski Atlas's temperature correction learns each night from each model's forecasts 1 to 7 days before every hour of
+the last 16 days, at each region's SNOTEL station: today from Open-Meteo's Previous Runs API. `ingest/previous.py`
+makes the same values, run by the ingest's function when Ski Atlas's nightly job asks for `previous_temperature`,
+and writes them in that API's shape (`previous_temperature/<made>.json`, `latest.json`):
+
+- **ECMWF, GFS and GEM** from Open-Meteo's own archive of runs (`openmeteo/data_run/<domain>/<date>/<run>/`, each
+  run's own file per variable, kept since 2026-09-26): each run's steps with gaps filled as Open-Meteo stores
+  them, merged per lead day (the newest run that many whole days before each step, among the runs that reach
+  the end of that day), then read as the forecasts are. Each run read is kept in our store, so a night reads only
+  the new ones.
+- **NBM** from our own record (`ingest/record.py`, its own Lambda, `skieratlas-ingest-record`, every 5 minutes):
+  the archive keeps only every third NBM run, and the API uses all of them. NBM is stored hourly, so a recorded
+  run's values are the API's as they are.
+
+`tests/parity_previous.py` on 2026-12-30: ECMWF, GFS and GEM identical to the API for all 11 stations, the 17
+days and all 7 lead days (94,248 values). The parity test found two rules the API doesn't document: a run counts
+for a lead day only if it reaches that day's end (GEM's regional domain, 84 h, is no part of day 3), and the
+merge is per stored step, before the hourly interpolation, so one hour can draw on two runs. NBM from the record
+matched on every hour whose newest run was recorded; the record missed one run in six while it polled every 20
+minutes.
 
 ## The ensembles
 

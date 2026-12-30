@@ -2,7 +2,8 @@
 
 Started by Ski Atlas's Lambda, asynchronously, when a model's files are older than its newest run, and
 synchronously by its nightly job before the parity check. Event: {"model": "ncep_nbm_conus", "force": false};
-the models: ncep_nbm_conus (ingest/nbm.py), ecmwf_ifs025 (ecmwf.py), gfs_global (gfs.py), gem_seamless (gem.py).
+the models: ncep_nbm_conus (ingest/nbm.py), ecmwf_ifs025 (ecmwf.py), gfs_global (gfs.py), gem_seamless (gem.py); and
+previous_temperature, the past forecasts the temperature correction learns from (ingest/previous.py).
 
 Reads, in Ski Atlas's data bucket (DATA_BUCKET), under cache/_domain/models/:
   points.json                         every point, written by Ski Atlas's Lambda: {v, points: [{id, region,
@@ -25,7 +26,7 @@ from datetime import datetime, timezone
 
 import boto3
 
-from . import ecmwf, gem, gfs, nbm
+from . import ecmwf, gem, gfs, nbm, previous
 
 PREFIX = 'cache/_domain/models/'
 FORMAT = 1
@@ -46,6 +47,13 @@ class Store:
         self.s3.put_object(Bucket=self.bucket, Key=PREFIX + key, Body=body, ContentType='application/json')
 
     get_bytes = get
+
+    def list(self, prefix):
+        """Every key under prefix, relative to PREFIX as get takes them"""
+        out = []
+        for page in self.s3.get_paginator('list_objects_v2').paginate(Bucket=self.bucket, Prefix=PREFIX + prefix):
+            out += [o['Key'][len(PREFIX):] for o in page.get('Contents', [])]
+        return out
 
     def put_bytes(self, key, body):
         self.s3.put_object(Bucket=self.bucket, Key=PREFIX + key, Body=body, ContentType='application/octet-stream')
@@ -108,6 +116,8 @@ def write(model, store, built, points, points_hash, t0, keep=0):
 
 
 def handler(event, context):
+    if event.get('model') == previous.MODEL:   # past forecasts for the temperature correction (ingest/previous.py)
+        return previous.job(Store(os.environ['DATA_BUCKET']))
     if event.get('model', nbm.MODEL) not in MODELS:
         raise ValueError(f'unknown model {event.get("model")!r}: one of {", ".join(MODELS)}')
     return ingest(event.get('model', nbm.MODEL), Store(os.environ['DATA_BUCKET']), force=bool(event.get('force')))

@@ -1,17 +1,17 @@
-"""Our own forecast record (docs/plan-replace-open-meteo.md in Ski Atlas, Phase 1 and 4): every run of every
-deterministic model, kept, so Ski Atlas's temperature correction can one day learn from past forecasts without
-Open-Meteo's Previous Runs API. Today it asks that API for each model's 2 m temperature at a region's primary
-SNOTEL station, 1 to 7 days before each hour of the last 16 days; rebuilding that needs each run as it was
-when it was the newest, which the bucket doesn't keep (each chunk holds the newest run only).
+"""Our own forecast record of NBM (docs/plan-replace-open-meteo.md in Ski Atlas, Phase 4): every hourly run, kept,
+for the past forecasts Ski Atlas's temperature correction learns from (ingest/previous.py). The other models'
+past runs are in Open-Meteo's own archive (openmeteo/data_run), which keeps every one of their runs but only
+every third NBM run; the Previous Runs API uses every NBM run, and the bucket's chunks hold only the newest.
 
-Its own Lambda (infra/program.py: skieratlas-ingest-record), started every 20 minutes by a schedule, so no run
-is missed and Ski Atlas's starts of the ingest are never refused for it. Each start, for each model: if the
-bucket has a run (or a change to one) not yet recorded, the 2 m temperature at every point of kind "station"
-in points.json, built with the ingest's own code (the same values the forecast files have), written to
-  cache/_domain/models/<model>/record/<run>.json
-    {format, model, run, modified, domains?, start, hours, units, points: {id: [°F each hour from start]}}
+Its own Lambda (infra/program.py: skieratlas-ingest-record), started every 5 minutes by a schedule: NBM's runs
+can land minutes apart (at 20 minutes, one run in six was missed). Each start: if the bucket has an NBM run (or a
+change to one) not yet recorded, the 2 m temperature at every point of kind "station" in points.json, built with
+the ingest's own code (the same values the forecast files have, which for NBM, stored hourly, are the Previous
+Runs API's), written to
+  cache/_domain/models/ncep_nbm_conus/record/<run>.json
+    {format, model, run, modified, start, hours, units, points: {id: [°F each hour from start]}}
 one file per run, rewritten if the run changes. Ski Atlas's data bucket expires cache/_domain/ after 31 days,
-which keeps the 16 days and 7 leads the correction needs.
+which keeps the 17 days and 7 leads the correction needs.
 """
 import hashlib
 import json
@@ -19,6 +19,8 @@ import os
 import time
 
 from .handler import MODELS, PREFIX, Store, run_name
+
+RECORDED = ['ncep_nbm_conus']
 
 FORMAT = 1
 VARS = ['temperature_2m']
@@ -32,7 +34,8 @@ def record(store, now=None):
     points = [p for p in json.loads(raw)['points'] if p.get('kind') == KIND]
     points_hash = hashlib.sha256(json.dumps(points, sort_keys=True).encode()).hexdigest()[:16]
     out = {}
-    for model, mod in MODELS.items():
+    for model in RECORDED:
+        mod = MODELS[model]
         try:
             cur = mod.current()
             key = f'{model}/record/{run_name(cur["run"])}.json'
@@ -65,4 +68,6 @@ def record(store, now=None):
 
 
 def handler(event, context):
-    return record(Store(os.environ['DATA_BUCKET']))
+    out = record(Store(os.environ['DATA_BUCKET']))
+    print(json.dumps(out))
+    return out
