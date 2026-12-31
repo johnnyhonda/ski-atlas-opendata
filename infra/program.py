@@ -15,6 +15,10 @@ from config import (DATA_BUCKET_PREFIX, ENS_EVERY, ENS_NAME, MEMORY_MB, NAME, PR
 ROOT = Path(__file__).resolve().parent.parent
 
 
+# glibc gives each thread its own malloc arena, and the NBM build's fetch threads (decoding whole 3.7M-value
+# fields) held 1.5 GB of the 1536 MB: two arenas keep the memory reused
+MALLOC = {'MALLOC_ARENA_MAX': '2'}
+
 def program():
     # The bucket's name ends in the account id, read from the deploying credentials rather than kept in the repo
     DATA_BUCKET = f'{DATA_BUCKET_PREFIX}{aws.get_caller_identity().account_id}'
@@ -53,7 +57,7 @@ def program():
         'ingest', name=NAME, role=role.arn, package_type='Image',
         image_uri=pulumi.Output.concat(repo.repository_url, '@', image.digest),
         architectures=['arm64'], memory_size=MEMORY_MB, timeout=TIMEOUT_S,
-        environment={'variables': {'DATA_BUCKET': DATA_BUCKET}},
+        environment={'variables': {'DATA_BUCKET': DATA_BUCKET, **MALLOC}},
         # one run at a time: a second start waits in Lambda's queue instead of doing the same work twice
         reserved_concurrent_executions=1,
         opts=pulumi.ResourceOptions(depends_on=[logs]))
@@ -67,7 +71,7 @@ def program():
         image_uri=pulumi.Output.concat(repo.repository_url, '@', image.digest),
         image_config={'commands': ['ingest.record.handler']},
         architectures=['arm64'], memory_size=MEMORY_MB, timeout=RECORD_TIMEOUT_S,
-        environment={'variables': {'DATA_BUCKET': DATA_BUCKET}},
+        environment={'variables': {'DATA_BUCKET': DATA_BUCKET, **MALLOC}},
         reserved_concurrent_executions=1,
         opts=pulumi.ResourceOptions(depends_on=[record_logs]))
     aws.lambda_.FunctionEventInvokeConfig('record-async', function_name=record_fn.name, maximum_retry_attempts=0,
@@ -84,7 +88,7 @@ def program():
         image_uri=pulumi.Output.concat(repo.repository_url, '@', image.digest),
         image_config={'commands': ['ingest.ensembles.handler']},
         architectures=['arm64'], memory_size=MEMORY_MB, timeout=TIMEOUT_S,
-        environment={'variables': {'DATA_BUCKET': DATA_BUCKET}},
+        environment={'variables': {'DATA_BUCKET': DATA_BUCKET, **MALLOC}},
         reserved_concurrent_executions=1,
         opts=pulumi.ResourceOptions(depends_on=[ens_logs]))
     aws.lambda_.FunctionEventInvokeConfig('ens-async', function_name=ens_fn.name, maximum_retry_attempts=0,
