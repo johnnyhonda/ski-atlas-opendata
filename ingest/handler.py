@@ -117,7 +117,8 @@ def write(model, store, built, points, points_hash, t0, keep=0):
 
 def handler(event, context):
     if event.get('model') == 'trial_nbm_raw':  # the NBM raw GRIB trial (ingest/nbm_raw.py): writes only trial/
-        return nbm_raw.trial(Store(os.environ['DATA_BUCKET']), workers=int(event.get('workers', 16)))
+        return nbm_raw.trial(Store(os.environ['DATA_BUCKET']), workers=int(event.get('workers', 16)),
+                             decoders=int(event.get('decoders', 2)), check=bool(event.get('compare', True)))
     if event.get('model') == previous.MODEL:   # past forecasts for the temperature correction (ingest/previous.py)
         return previous.job(Store(os.environ['DATA_BUCKET']))
     if event.get('model', nbm.MODEL) not in MODELS:

@@ -18,6 +18,7 @@ Stored = quantize(fill(quantize(native))) per variable, with Open-Meteo's scale 
 (docs/mathematics.md, 7.4); temperature is K - 273.15 in Float32.
 """
 import json
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -130,9 +131,12 @@ def fill_linear_degrees(a):
 FILL = {'hermite': ens.fill_hermite, 'backwards_sum': ens.fill_backwards_sum, 'linear_degrees': fill_linear_degrees}
 
 
-def build(run_s, cells, fs, workers=16, log=print):
+def build(run_s, cells, fs, workers=16, decoders=2, log=print):
     """One run's stored series at the cells: ({var: float32 [264 hours][cells]}, {var: native mask}, stats).
-    Hour index i is valid at run_s + (i + 1) * 3600. cells: [(x, y)] in Open-Meteo's grid."""
+    Hour index i is valid at run_s + (i + 1) * 3600. cells: [(x, y)] in Open-Meteo's grid. `workers` threads
+    fetch (waiting on the network); at most `decoders` decode at once (CPU and memory: a decoded field is 3.7M
+    values), so a small Lambda isn't swamped."""
+    gate = threading.Semaphore(decoders)
     run_hour = time.gmtime(run_s).tm_hour
     steps = plan(run_hour)
     ys = np.array([c[1] for c in cells])
@@ -153,8 +157,10 @@ def build(run_s, cells, fs, workers=16, log=print):
         a = time.time()
         blobs = fs.cat_ranges([k] * len(order), [found[v][0] for v in order], [found[v][1] for v in order])
         b = time.time()
-        vals = {v: decode(blob, ys, xs) for v, blob in zip(order, blobs)}
-        c = time.time()
+        with gate:
+            b = time.time()
+            vals = {v: decode(blob, ys, xs) for v, blob in zip(order, blobs)}
+            c = time.time()
         return h, vals, sum(len(x) for x in blobs), b - a, c - b
 
     with ThreadPoolExecutor(workers) as ex:
@@ -191,7 +197,7 @@ def build(run_s, cells, fs, workers=16, log=print):
     return stored, {v: ~np.isnan(native[v]) for v in FIELDS}, stats
 
 
-def compare(points, workers=16, log=print):
+def compare(points, workers=16, decoders=2, check=True, log=print):
     """The bucket's current run built from NOAA's files at the points' cells, compared with the bucket's stored
     values variable by variable. Returns the report."""
     src = nbm.Source()
@@ -205,9 +211,12 @@ def compare(points, workers=16, log=print):
             cells[p['id']] = (c[0], c[1])
     unique = sorted(set(cells.values()))
     fs = fsspec.filesystem('s3', anon=True)
-    stored, native, stats = build(run, unique, fs, workers=workers, log=log)
+    stored, native, stats = build(run, unique, fs, workers=workers, decoders=decoders, log=log)
     hours = list(range(run // 3600 + 1, run // 3600 + LAST + 1))
     report = {'run': run, 'points': len(cells), 'cells': len(unique), 'stats': stats, 'vars': {}}
+    if not check:                                   # timing only, as an ingest would run
+        report['bucketChanged'] = None
+        return report
     for v in FIELDS:
         theirs = src.series(v, unique, hours)
         b = np.stack([theirs[c] for c in unique], axis=1)          # [hours][cells]
@@ -229,14 +238,15 @@ def compare(points, workers=16, log=print):
     return report
 
 
-def trial(store, workers=16, log=print):
+def trial(store, workers=16, decoders=2, check=True, log=print):
     """On Lambda (handler event {"model": "trial_nbm_raw"}): compare for every point in points.json and keep the
     report at trial/nbm_raw/<run>.json beside the model files. Writes nothing Ski Atlas reads."""
     points = json.loads(store.get('points.json'))['points']
-    report = compare(points, workers, log)
+    report = compare(points, workers, decoders, check, log)
     store.put(f'trial/nbm_raw/{ens.run_name(report["run"])}.json', json.dumps(report, separators=(',', ':')))
     summary = {'run': report['run'], 'cells': report['cells'], 'stats': report['stats'],
                'bucketChanged': report['bucketChanged'],
+               'workers': workers, 'decoders': decoders,
                'identical': {v: f'{r["identical"]}/{r["values"]}' for v, r in report['vars'].items()}}
     print(json.dumps(summary))
     return summary
