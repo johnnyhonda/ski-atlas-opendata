@@ -26,7 +26,7 @@ import eccodes
 import fsspec
 import numpy as np
 
-from . import ens, nbm, nbm_solar, solar
+from . import ens, nbm, nbm_elevation, nbm_solar, solar
 from .numerics import f32, quantize
 
 MODEL = 'ncep_nbm_conus'
@@ -219,23 +219,33 @@ def build(run_s, cells, fs, workers=16, decoders=2, log=print):
     return stored, {v: ~np.isnan(native[v]) for v in FIELDS}, stats
 
 
-def compare(points, workers=16, decoders=2, check=True, log=print):
+def compare(points, workers=16, decoders=2, check=True, store=None, log=print):
     """The bucket's current run built from NOAA's files at the points' cells, compared with the bucket's stored
-    values variable by variable. Returns the report."""
+    values variable by variable. The cells are chosen with our own elevations (ingest/nbm_elevation.py, kept in
+    the store when one is given); with check, also with Open-Meteo's HSURF, and any point whose cell differs is
+    reported. Returns the report."""
     src = nbm.Source()
     meta = src.meta()
     run = int(meta['last_run_initialisation_time'])
     grid = nbm.Grid()
-    cells = {}
+    elevation = nbm_elevation.Elevation(store, log=log)
+    cells, cell_check = {}, {'same': 0, 'differ': []}
     for p in points:
-        c = grid.cell(p['lat'], p['lon'], p['elevM'], src.hsurf_window)
+        c = grid.cell(p['lat'], p['lon'], p['elevM'], elevation.window)
         if c:
             cells[p['id']] = (c[0], c[1])
+        if check:
+            theirs = grid.cell(p['lat'], p['lon'], p['elevM'], src.hsurf_window)
+            if theirs == c:
+                cell_check['same'] += 1
+            else:
+                cell_check['differ'].append({'id': p['id'], 'ours': c, 'theirs': theirs})
     unique = sorted(set(cells.values()))
     fs = fsspec.filesystem('s3', anon=True)
     stored, native, stats = build(run, unique, fs, workers=workers, decoders=decoders, log=log)
     hours = list(range(run // 3600 + 1, run // 3600 + LAST + 1))
-    report = {'run': run, 'points': len(cells), 'cells': len(unique), 'stats': stats, 'vars': {}}
+    report = {'run': run, 'points': len(cells), 'cells': len(unique), 'stats': stats, 'vars': {},
+              'elevation': elevation.meta()['source'], 'cellCheck': cell_check if check else None}
     if not check:                                   # timing only, as an ingest would run
         report['bucketChanged'] = None
         return report
@@ -262,10 +272,11 @@ def trial(store, workers=16, decoders=2, check=True, log=print):
     """On Lambda (handler event {"model": "trial_nbm_raw"}): compare for every point in points.json and keep the
     report at trial/nbm_raw/<run>.json beside the model files. Writes nothing Ski Atlas reads."""
     points = json.loads(store.get('points.json'))['points']
-    report = compare(points, workers, decoders, check, log)
+    report = compare(points, workers, decoders, check, store, log)
     store.put(f'trial/nbm_raw/{ens.run_name(report["run"])}.json', json.dumps(report, separators=(',', ':')))
     summary = {'run': report['run'], 'cells': report['cells'], 'stats': report['stats'],
-               'bucketChanged': report['bucketChanged'],
+               'bucketChanged': report['bucketChanged'], 'elevation': report['elevation'],
+               'cellsSame': report['cellCheck'] and f"{report['cellCheck']['same']}/{len(points)}",
                'workers': workers, 'decoders': decoders,
                'identical': {v: f'{r["identical"]}/{r["values"]}' for v, r in report['vars'].items()}}
     print(json.dumps(summary))

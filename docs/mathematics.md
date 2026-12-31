@@ -536,6 +536,22 @@ Each variable is stored as in 7.4, $Q_s(\mathrm{fill}(Q_s(\cdot)))$, with $s$ = 
 wind speed and gusts to $[0, \infty)$); linear in degrees the short way round for the direction; backwards sum
 for precipitation; shortwave as in 10.5.
 
+### 7.6 NBM cell elevations of our own
+
+Choosing NBM's cell (5) needs $h_{x,y}$ and which cells are water. NOAA's NBM files carry no terrain, but URMA,
+NOAA's 2.5 km analysis (`s3://noaa-urma-pds`), is on the same grid, and every analysis starts with
+`HGT:surface` (whole metres). Significant wave height (`HTSGW:surface`) is defined only over water, so its
+missing cells are land:
+
+$$h_{x,y} = \begin{cases} -999 & \text{if HTSGW}_{x,y} \text{ is defined (water)} \\ \mathrm{HGT}_{x,y} & \text{otherwise} \end{cases}$$
+
+URMA scans every row the same way (no row flipping, unlike 7.5). Against Open-Meteo's `HSURF.om` (2026-12-31,
+analyses 00Z and 08Z, which are identical): the heights match at 2,324,789 of 2,324,807 cells that are land in
+both; the 18 others are at the Great Salt Lake's edge (17 of them 1 m apart, one 39 m). The masks differ only
+where URMA has no waves: Open-Meteo also marks the Great Salt Lake, Hudson Bay, the Pacific coast of Mexico and
+some coastal cells as water. Mountain lakes (Tahoe, Yellowstone, Flathead, Chelan, Dillon) are land in both. All
+85 Ski Atlas points get the same cell and elevation either way (`ingest/nbm_elevation.py`).
+
 ## 8. Merging runs into one time series
 
 Open-Meteo keeps one time series per variable and member, and writes each new run over it. A newer run

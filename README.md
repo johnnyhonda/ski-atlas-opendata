@@ -21,6 +21,7 @@ Atlas keeps a switch per model, so it can use Open-Meteo, this, or both side by 
 | ECMWF IFS ensemble | `s3://ecmwf-forecasts` | CC BY 4.0 |
 | NOAA GEFS | `s3://noaa-gefs-pds` | public domain |
 | NOAA NBM (trial: from NOAA's own files) | `s3://noaa-nbm-grib2-pds` | public domain |
+| NBM cell elevations (trial: URMA's terrain, on the same grid) | `s3://noaa-urma-pds` | public domain |
 
 ## Matching the API
 
@@ -249,8 +250,14 @@ returns them as coded, so odd rows are flipped.
   and its 3-hourly gaps filled as Open-Meteo does (`ingest/nbm_solar.py`, `docs/mathematics.md` 10.5).
 - **Costs about 60 s a run on the 1536 MB Lambda**, whatever the number of points: 820-1,000 messages, 1.3-1.4 GB read
   (free), decoding the whole fields about 63 s of CPU; at most two fields are decoded at once (peak 1.2 GB).
-- Left before it can replace the bucket: cell elevations of our own (cell choice still
-  reads Open-Meteo's `HSURF.om`), and the past hours (each run's series kept and merged, as for the ensembles).
+- **Cell elevations of our own** (`ingest/nbm_elevation.py`, `docs/mathematics.md` 7.6): URMA's terrain
+  (`HGT:surface`), on the same grid, with water where URMA's wave height is defined. It matches Open-Meteo's
+  `HSURF.om` at all but 18 land cells (at the Great Salt Lake's edge), and all 85 points get the same cell. It takes 2 s and
+  9.6 MB of reads, and is kept at `cache/_domain/models/static/nbm_elevation.npy` (with a `.json` naming the
+  URMA file), built again when missing. The trial chooses cells with it and reports any point whose cell would
+  differ with Open-Meteo's.
+- Left before it can replace the bucket: the past hours (each run's series kept and merged, as for the
+  ensembles).
 
 Run it: `.venv/bin/python -m tests.trial_nbm_raw <points.json>` here, or the ingest Lambda with
 `{"model": "trial_nbm_raw"}` (add `"compare": false` to time the build alone), which keeps its report at
