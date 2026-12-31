@@ -26,7 +26,7 @@ import eccodes
 import fsspec
 import numpy as np
 
-from . import ens, nbm
+from . import ens, nbm, nbm_solar, solar
 from .numerics import f32, quantize
 
 MODEL = 'ncep_nbm_conus'
@@ -128,6 +128,28 @@ def fill_linear_degrees(a):
     return a
 
 
+def solar_interval(h):
+    """The hours a DSWRF value at forecast hour h is averaged back over (Open-Meteo's solarIntervalHours)."""
+    return 1 if h <= 36 else min(3, h - 36)
+
+
+def shortwave(run_s, inst, cells):
+    """Stored shortwave radiation [hours][cells] from NBM's instantaneous DSWRF: each forecast hour converted in
+    order to a backward average (ingest/nbm_solar.py), stored, the gaps filled, stored again."""
+    grid = nbm.Grid()
+    locs = [solar.Location(*grid.coords(x, y)) for x, y in cells]
+    out = np.full(inst.shape, np.nan, dtype=np.float32)
+    prev = None
+    for i in range(inst.shape[0]):
+        if np.isnan(inst[i]).all():
+            continue
+        h = i + 1
+        out[i], prev = nbm_solar.to_average(inst[i], run_s + h * 3600, solar_interval(h) * 3600, locs, prev)
+    scale = FIELDS['shortwave_radiation'][2]
+    q = quantize(out, scale)
+    return quantize(nbm_solar.fill(q, run_s + 3600, 3600, locs), scale)
+
+
 FILL = {'hermite': ens.fill_hermite, 'backwards_sum': ens.fill_backwards_sum, 'linear_degrees': fill_linear_degrees}
 
 
@@ -177,8 +199,8 @@ def build(run_s, cells, fs, workers=16, decoders=2, log=print):
     stored = {}
     for v, (_, _, scale, fill) in FIELDS.items():
         q = quantize(native[v], scale)
-        if fill == 'solar':                       # not reproduced yet: the native steps only
-            stored[v] = q
+        if fill == 'solar':
+            stored[v] = shortwave(run_s, native[v], cells)
             continue
         out = q.copy()
         for c in range(len(cells)):
@@ -225,8 +247,6 @@ def compare(points, workers=16, decoders=2, check=True, log=print):
         same = both & (a == b)
         r = {'values': int(both.sum()), 'identical': int(same.sum()),
              'oursOnly': int((~np.isnan(a) & np.isnan(b)).sum()), 'theirsOnly': int((np.isnan(a) & ~np.isnan(b)).sum())}
-        if v == 'shortwave_radiation':
-            r['note'] = 'native instantaneous DSWRF vs stored backward averages: the solar converter is not built'
         nat = native[v] & both
         r['nativeValues'], r['nativeIdentical'] = int(nat.sum()), int((nat & (a == b)).sum())
         bad = np.argwhere(both & (a != b))

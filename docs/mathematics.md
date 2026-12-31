@@ -517,6 +517,25 @@ form is for reading, not for reproducing the last digit.)
 
 `run_series()` in `trial/ecmwf_ens_parity.py` and `trial/gefs_ens_parity.py`.
 
+### 7.5 NBM from NOAA's GRIB2 (trial)
+
+NBM's stored series can also be rebuilt from `s3://noaa-nbm-grib2-pds` (`ingest/nbm_raw.py`), identical to the
+bucket on every value. With $r$ the run's hour (UTC) and $v = h + (r \bmod 6)$ the valid hour of forecast hour
+$h$, a step is **regular** when $h \le 48$, or $v \equiv 0 \pmod 3$ for $v \le 192$, or $v \equiv 0 \pmod 6$
+beyond. Regular steps give TMP and RH at 2 m, WIND, WDIR and GUST at 10 m and TCDC; precipitation is the
+1-hour APCP for $h \le 48$ and on the runs with $r \equiv 1 \pmod 6$, otherwise the 6-hour APCP where
+$v \equiv 0 \pmod 6$; DSWRF comes hourly to 36 h, then where $(h + r) \equiv 0 \pmod 3$ up to $192 - (r \bmod 6)$.
+Only the deterministic message is taken (an `.idx` line ending at `fcst:`).
+
+NBM scans alternate rows in opposite directions (`alternativeRowScanning = 1`) and eccodes returns the values as
+coded, so on odd rows column $x$ is at $N_x - 1 - x$.
+
+Each variable is stored as in 7.4, $Q_s(\mathrm{fill}(Q_s(\cdot)))$, with $s$ = 20 (temperature, $T - 273.15$),
+10 (wind speed, gusts, precipitation) and 1 (humidity, direction, cloud cover, shortwave). The fills: Hermite
+(7.4), **clamped to the variable's bounds on the filled hours only** (humidity and cloud cover to $[0, 100]$,
+wind speed and gusts to $[0, \infty)$); linear in degrees the short way round for the direction; backwards sum
+for precipitation; shortwave as in 10.5.
+
 ## 8. Merging runs into one time series
 
 Open-Meteo keeps one time series per variable and member, and writes each new run over it. A newer run
@@ -740,6 +759,31 @@ limited to $G_{\text{TOA}}(t, 3600)$ when $\kappa(t) > S_0$. It's $0$ when $F(t,
 for the hour). If all four neighbours are NaN (around sunrise and sunset), the hour takes the stored mean, or a
 linear blend of the two means where the hour straddles a boundary, capped at $G_{\text{TOA}}$. The location used
 throughout is the model **cell's** latitude and longitude, not the point's.
+
+### 10.5 NBM: instantaneous to average, and the solar fill
+
+NBM's DSWRF is the flux at the instant $t$. Open-Meteo stores the backward average over $[t - \Delta, t]$,
+$\Delta$ = 1 h to 36 h, then $\min(3, h - 36)$ h (`ingest/nbm_solar.py`). Per cell, with $\mu(t) = a + b\cos(\omega_t
+- \lambda)$ (the cosine of the zenith angle; $a$, $b$ as in 10.2), $H(\mu) = \mu e^{-0.057/\mu}$ (0 below
+$\mu = 0.005$), $I = 1367.7 / r^2$ and $\bar H$ the Haurwitz integral over the interval divided by its hour-angle
+width:
+
+```math
+k = \frac{\max(F, 0)}{H(\mu(t))\, I}, \qquad \bar F = k\, I\, \bar H \qquad (\mu(t) > \sin 1°),
+```
+
+with three adjustments: $k > 1.1$ is brought back to 1.1 below a solar elevation of 10°, smoothly
+($3x^2 - 2x^3$) up to 15° (in Double, on $\mu$); below 3°, $k$ is blended with the previous hour's,
+$w\,k + (1 - w)\,\mathrm{clamp}(k_{\text{prev}}, 0, 1.1)$ with $w = (\text{elevation} - 1°)/2°$; and at or below 1°
+the previous hour's $k$ is used, or without one $F$ is clamped to $[0, 1.1\, I\, \bar H]$. $\bar H \le 0$ gives 0.
+The hours are converted in order, each carrying its $k$ to the next.
+
+The hours between 3-hourly steps are then filled by gap (at most 12 h): the clearness at the steps before, at and
+after the gap ($k_B$ from the mean of the previous width, $k_C$, $k_D$; value over mean clear-sky factor) gives a
+quadratic Bézier with control points $\tfrac{k_B + k_C}{2}$, $k_C$, $\tfrac{k_C + k_D}{2}$, evaluated at each
+hour and multiplied by its clear-sky factor (rewriting the step at the gap's end too). Where $C > 5$ W/m² the
+filled hours are scaled so their mean is $C$; where the result passes the horizontal extraterrestrial limit it is
+capped there and the excess spread over the hours with room.
 
 ## 11. Combining domains into one model
 
