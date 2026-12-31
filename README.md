@@ -17,11 +17,11 @@ Atlas keeps a switch per model, so it can use Open-Meteo, this, or both side by 
 
 | Data | Source | License |
 |---|---|---|
-| NBM, ECMWF, GFS, GEM (deterministic) | `s3://openmeteo` (Open-Meteo's open data, AWS Open Data) | CC BY 4.0 |
+| ECMWF, GFS, GEM (deterministic); NBM for comparison | `s3://openmeteo` (Open-Meteo's open data, AWS Open Data) | CC BY 4.0 |
 | ECMWF IFS ensemble | `s3://ecmwf-forecasts` | CC BY 4.0 |
 | NOAA GEFS | `s3://noaa-gefs-pds` | public domain |
-| NOAA NBM (trial: from NOAA's own files) | `s3://noaa-nbm-grib2-pds` | public domain |
-| NBM cell elevations (trial: URMA's terrain, on the same grid) | `s3://noaa-urma-pds` | public domain |
+| NOAA NBM (the ingest, since 2026-12-31) | `s3://noaa-nbm-grib2-pds` | public domain |
+| NBM cell elevations (URMA's terrain, on the same grid) | `s3://noaa-urma-pds` | public domain |
 
 ## Matching the API
 
@@ -235,7 +235,7 @@ agency's bucket:
 
 Ski Atlas never starts this job; the ensembles arrive on the agencies' clock.
 
-## NBM from NOAA's own files (trial, 2026-12-31)
+## NBM from NOAA's own files (the ingest since 2026-12-31)
 
 The goal is to depend on no one but the agencies, so the deterministic models are to come from their own files,
 not Open-Meteo's bucket. `ingest/nbm_raw.py` builds one NBM run's stored series from
@@ -260,11 +260,17 @@ returns them as coded, so odd rows are flipped.
   before now to the newest run's end, merged from our own runs (at each hour the newest run with a value). Older
   runs are built only for the hours they own, usually one (8 messages), so the 55 runs of the window are
   about 1,500 messages, under the cost of one whole run, and later only the new run. Built runs are kept at
-  `cache/_domain/models/trial/nbm_raw/runs/<run>.npz`, a cache only: NOAA keeps every run, so any can be built
+  `cache/_domain/models/ncep_nbm_conus/runs/<run>.npz`, a cache only: NOAA keeps every run, so any can be built
   again. Against the bucket, temperature and gusts are identical at every hour. Every other difference is an hour after a
   run Open-Meteo wrote only some variables of: the bucket holds the previous run there, and ours the newer one.
-- Left before it can replace the bucket: making it the NBM ingest (writing Ski Atlas's files from it), compared
-  with the bucket path first, as for every switch.
+- **The NBM ingest** (`ingest/nbm_noaa.py`): NOAA's newest complete run (every file of it listed), built once by
+  the record's 5-minute schedule, which writes from that one build both Ski Atlas's files and the run's record.
+  Started on request it builds only when the files are over 2 hours old or the points changed. `latest.json`
+  lists the last 6 builds (`previous`), so Ski Atlas's nightly check compares the build of the run Open-Meteo
+  serves. The file ends at the last hour with any value, as the bucket's does. Compared with the bucket path's
+  files before the switch (`tests/compare_nbm_paths.py`, 2026-12-31 16Z, 85 points): same cells, same 309
+  hours, temperature and gusts identical everywhere, and every other difference an hour after a run
+  Open-Meteo wrote only some variables of. The bucket path (`ingest/nbm.py`) stays for that comparison.
 
 Run it: `.venv/bin/python -m tests.trial_nbm_raw <points.json>` here, or the ingest Lambda with
 `{"model": "trial_nbm_raw"}` (add `"compare": false` to time the build alone), which keeps its report at

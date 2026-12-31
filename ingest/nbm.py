@@ -204,6 +204,16 @@ def build(points, now_s, source=None, workers=8, only=None):
     after = src.meta()
     if after.get('last_run_modification_time') != meta.get('last_run_modification_time'):
         raise RuntimeError('the bucket changed run while it was read')
+    return {'model': MODEL, 'run': int(meta['last_run_initialisation_time']),
+            'modified': int(meta['last_run_modification_time']), 'start': start_h * 3600, 'hours': len(hours),
+            'units': {var: unit for var, (_, unit) in OUTPUT.items() if only is None or var in only},
+            'points': finish(points, cells, read, stored, grid), 'missing': missing}
+
+
+def finish(points, cells, read, stored, grid):
+    """Every point's file entry from the stored series at its cell: the elevation correction, apparent
+    temperature, Ski Atlas's units and the API's digits. cells: {id: (x, y, cell elevation)}; read: {var: {(x, y):
+    float32 values}} for the stored variables."""
     out = {}
     for p in points:
         if p['id'] not in cells:
@@ -221,7 +231,4 @@ def build(points, now_s, source=None, workers=8, only=None):
             'hourly': {var: [json_number(v, dec) for v in to_site(var, s[var])]
                        for var, (dec, _) in OUTPUT.items() if var in s},
         }
-    return {'model': MODEL, 'run': int(meta['last_run_initialisation_time']),
-            'modified': int(meta['last_run_modification_time']), 'start': start_h * 3600, 'hours': len(hours),
-            'units': {var: unit for var, (_, unit) in OUTPUT.items() if only is None or var in only},
-            'points': out, 'missing': missing}
+    return out

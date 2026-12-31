@@ -13,7 +13,7 @@ just those hours (nbm_raw.build `last`) costs a few messages a run instead of 1,
 of a whole build up to 36 h: before 36 h every step is native and hourly, the fills only fill gaps, and the
 shortwave conversion goes in order of hours (tests/check_nbm_partial.py).
 
-Built runs are kept at trial/nbm_raw/runs/<run>.npz in the data bucket (a cache only: NOAA keeps every run since
+Built runs are kept at ncep_nbm_conus/runs/<run>.npz in the data bucket (a cache only: NOAA keeps every run since
 2020-05-18, so any can be built again). A run already kept is built again only for cells or hours it lacks, so a
 new point costs its cell from each run's first hours.
 """
@@ -26,7 +26,7 @@ import numpy as np
 
 from . import ens, nbm, nbm_raw
 
-PREFIX = 'trial/nbm_raw/runs/'
+PREFIX = 'ncep_nbm_conus/runs/'
 LOOKBACK = 6          # runs before the window considered, in case NOAA skipped some
 PARTIAL_MAX = 36      # a partial build matches a whole one up to here (hourly native steps, shortwave included)
 H = 3600
