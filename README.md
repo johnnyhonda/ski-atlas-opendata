@@ -244,11 +244,12 @@ valid hour 192, then 6-hourly to 264 h), the same messages (the 1-hour precipita
 variable's bounds, linear in degrees, backwards sum). NBM scans alternate rows in opposite directions and eccodes
 returns them as coded, so odd rows are flipped.
 
-- **Matches the bucket** on every value at every hour of the run, for all 85 points, for 7 of 8 variables.
-  Shortwave radiation needs Open-Meteo's instantaneous-to-average solar converter, not built yet.
-- **Costs about 60 s a run on the 1536 MB Lambda**, whatever the number of points: 820 messages, 1.28 GB read
+- **Matches the bucket** on every value at every hour of the run, for all 85 points, for all 8 variables, on
+  the 00Z and 01Z runs. Shortwave radiation is converted from NBM's instantaneous DSWRF to backward averages
+  and its 3-hourly gaps filled as Open-Meteo does (`ingest/nbm_solar.py`, `docs/mathematics.md` 10.5).
+- **Costs about 60 s a run on the 1536 MB Lambda**, whatever the number of points: 820-1,000 messages, 1.3-1.4 GB read
   (free), decoding the whole fields about 63 s of CPU; at most two fields are decoded at once (peak 1.2 GB).
-- Left before it can replace the bucket: the solar converter, cell elevations of our own (cell choice still
+- Left before it can replace the bucket: cell elevations of our own (cell choice still
   reads Open-Meteo's `HSURF.om`), and the past hours (each run's series kept and merged, as for the ensembles).
 
 Run it: `.venv/bin/python -m tests.trial_nbm_raw <points.json>` here, or the ingest Lambda with
