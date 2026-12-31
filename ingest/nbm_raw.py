@@ -153,13 +153,13 @@ def shortwave(run_s, inst, cells):
 FILL = {'hermite': ens.fill_hermite, 'backwards_sum': ens.fill_backwards_sum, 'linear_degrees': fill_linear_degrees}
 
 
-def build(run_s, cells, fs, workers=16, decoders=2, last=None, log=print):
+def build(run_s, cells, fs, workers=16, decoders=2, last=None, gate=None, log=print):
     """One run's stored series at the cells: ({var: float32 [264 hours][cells]}, {var: native mask}, stats).
     Hour index i is valid at run_s + (i + 1) * 3600. cells: [(x, y)] in Open-Meteo's grid. `workers` threads
     fetch (waiting on the network); at most `decoders` decode at once (CPU and memory: a decoded field is 3.7M
     values), so a small Lambda isn't swamped. last: {var: last forecast hour} to build only the first hours of
     some variables (the rest stay NaN); the values are those of a whole build up to 36 h (nbm_runs.py)."""
-    gate = threading.Semaphore(decoders)
+    gate = gate or threading.Semaphore(decoders)   # shared when several runs build at once (nbm_runs)
     run_hour = time.gmtime(run_s).tm_hour
     steps = plan(run_hour)
     if last is not None:

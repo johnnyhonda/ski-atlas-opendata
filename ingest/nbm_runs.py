@@ -18,6 +18,7 @@ Built runs are kept at trial/nbm_raw/runs/<run>.npz in the data bucket (a cache 
 new point costs its cell from each run's first hours.
 """
 import io
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -107,7 +108,7 @@ def present(fs, run_s):
     return fs.exists(nbm_raw.key(run_s, 1) + '.idx')
 
 
-def ensure(store, fs, run_s, cells, last, workers, decoders, log):
+def ensure(store, fs, run_s, cells, last, workers, decoders, log, gate=None):
     """The run with at least these cells and hours, built and kept where it lacks them."""
     key = f'{PREFIX}{ens.run_name(run_s)}.npz'
     body = store.get_bytes(key) if store else None
@@ -115,7 +116,7 @@ def ensure(store, fs, run_s, cells, last, workers, decoders, log):
     todo, upto = run.lacks(cells, last)
     if todo:
         values, _, stats = nbm_raw.build(run_s, todo, fs, workers=workers, decoders=decoders, last=upto,
-                                         log=lambda s: None)
+                                         gate=gate, log=lambda s: None)
         run.add(todo, values, upto)
         if store:
             store.put_bytes(key, run.dumps())
@@ -160,9 +161,11 @@ def series(store, fs, latest, cells, start_h, workers=16, decoders=2, log=print)
     plan = needs(runs_s, latest)
     built = []
 
+    gate = threading.Semaphore(decoders)            # one limit on whole fields decoded at once, for all runs
+
     def one(r):
-        return ensure(store, fs, r, cells, plan[r], workers, decoders, log)
-    with ThreadPoolExecutor(4) as ex:                # a few runs at once: most are a handful of messages
+        return ensure(store, fs, r, cells, plan[r], workers, decoders, log, gate)
+    with ThreadPoolExecutor(4) as ex:                # a few runs fetch at once: most are a handful of messages
         runs = list(ex.map(one, runs_s))
     for r in runs:
         if r.built:
