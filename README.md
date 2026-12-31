@@ -20,6 +20,7 @@ Atlas keeps a switch per model, so it can use Open-Meteo, this, or both side by 
 | NBM, ECMWF, GFS, GEM (deterministic) | `s3://openmeteo` (Open-Meteo's open data, AWS Open Data) | CC BY 4.0 |
 | ECMWF IFS ensemble | `s3://ecmwf-forecasts` | CC BY 4.0 |
 | NOAA GEFS | `s3://noaa-gefs-pds` | public domain |
+| NOAA NBM (trial: from NOAA's own files) | `s3://noaa-nbm-grib2-pds` | public domain |
 
 ## Matching the API
 
@@ -232,6 +233,27 @@ agency's bucket:
   serves, often hours behind the agencies.
 
 Ski Atlas never starts this job; the ensembles arrive on the agencies' clock.
+
+## NBM from NOAA's own files (trial, 2026-12-31)
+
+The goal is to depend on no one but the agencies, so the deterministic models are to come from their own files,
+not Open-Meteo's bucket. `ingest/nbm_raw.py` builds one NBM run's stored series from
+`s3://noaa-nbm-grib2-pds` exactly as Open-Meteo stores them: the same steps (hourly to 48 h, then 3-hourly to
+valid hour 192, then 6-hourly to 264 h), the same messages (the 1-hour precipitation every hour on the
+01/07/13/19z runs, the 6-hour amount on the others past 48 h), scale factors and fills (Hermite clamped to the
+variable's bounds, linear in degrees, backwards sum). NBM scans alternate rows in opposite directions and eccodes
+returns them as coded, so odd rows are flipped.
+
+- **Matches the bucket** on every value at every hour of the run, for all 85 points, for 7 of 8 variables.
+  Shortwave radiation needs Open-Meteo's instantaneous-to-average solar converter, not built yet.
+- **Costs about 60 s a run on the 1536 MB Lambda**, whatever the number of points: 820 messages, 1.28 GB read
+  (free), decoding the whole fields about 63 s of CPU; at most two fields are decoded at once (peak 1.2 GB).
+- Left before it can replace the bucket: the solar converter, cell elevations of our own (cell choice still
+  reads Open-Meteo's `HSURF.om`), and the past hours (each run's series kept and merged, as for the ensembles).
+
+Run it: `.venv/bin/python -m tests.trial_nbm_raw <points.json>` here, or the ingest Lambda with
+`{"model": "trial_nbm_raw"}` (add `"compare": false` to time the build alone), which keeps its report at
+`cache/_domain/models/trial/nbm_raw/<run>.json` and writes nothing Ski Atlas reads.
 
 ## Deploying
 
