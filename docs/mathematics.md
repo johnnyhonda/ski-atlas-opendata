@@ -552,6 +552,25 @@ where URMA has no waves: Open-Meteo also marks the Great Salt Lake, Hudson Bay, 
 some coastal cells as water. Mountain lakes (Tahoe, Yellowstone, Flathead, Chelan, Dillon) are land in both. All
 85 Ski Atlas points get the same cell and elevation either way (`ingest/nbm_elevation.py`).
 
+### 7.7 NBM's past hours from our own runs
+
+Section 8's merge for NBM, whose runs come every hour and start at 1 h: with the runs NOAA has,
+$r_1 > r_2 > \dots$ (newest first), the merged value at hour $t$ is $s_{r_i}(t - r_i)$ for the first $r_i$
+whose stored series $s$ has a value there. So the newest run $L$ gives $t \in [L + 1, L + 264]$, and a past
+hour $t \le L$ comes from the newest run before it, at lead $t - r_i$ (1 h unless runs are missing). An older
+run is only needed until the next run takes over, plus one tail: on a run with $L \bmod 6 \ge 2$ the last
+6-hour precipitation ends an hour before the cycle's extended run's ($L - (L \bmod 6) + 1$) hourly amounts do,
+so that run's precipitation is kept whole.
+
+A run built only to lead $n \le 36$ has exactly the values of a whole build up to $n$: every step to 36 h is
+native and hourly (DSWRF included), the fills only fill gaps, and the shortwave conversion runs forward in
+time. Checked by `tests/check_nbm_partial.py` (leads 1, 2, 6 and 36). A past hour costs 8 messages.
+
+Against the bucket (2026-12-31, 48 h before now to $L + 264$, 85 points, 55 runs): temperature and gusts identical
+at every hour. The 16 hour-and-variable pairs that differ are each one hour after a run Open-Meteo wrote only
+some variables of (30T01, 30T07, 30T08, 30T14, 31T02, 31T14). There the bucket keeps the previous run at lead 2,
+which matches ours exactly. Our merge takes every run NOAA published, so it is an hour fresher there.
+
 ## 8. Merging runs into one time series
 
 Open-Meteo keeps one time series per variable and member, and writes each new run over it. A newer run

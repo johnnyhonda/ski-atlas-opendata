@@ -153,14 +153,17 @@ def shortwave(run_s, inst, cells):
 FILL = {'hermite': ens.fill_hermite, 'backwards_sum': ens.fill_backwards_sum, 'linear_degrees': fill_linear_degrees}
 
 
-def build(run_s, cells, fs, workers=16, decoders=2, log=print):
+def build(run_s, cells, fs, workers=16, decoders=2, last=None, log=print):
     """One run's stored series at the cells: ({var: float32 [264 hours][cells]}, {var: native mask}, stats).
     Hour index i is valid at run_s + (i + 1) * 3600. cells: [(x, y)] in Open-Meteo's grid. `workers` threads
     fetch (waiting on the network); at most `decoders` decode at once (CPU and memory: a decoded field is 3.7M
-    values), so a small Lambda isn't swamped."""
+    values), so a small Lambda isn't swamped. last: {var: last forecast hour} to build only the first hours of
+    some variables (the rest stay NaN); the values are those of a whole build up to 36 h (nbm_runs.py)."""
     gate = threading.Semaphore(decoders)
     run_hour = time.gmtime(run_s).tm_hour
     steps = plan(run_hour)
+    if last is not None:
+        steps = [(h, w) for h, w in ((h, {v: t for v, t in w.items() if h <= last.get(v, 0)}) for h, w in steps) if w]
     ys = np.array([c[1] for c in cells])
     xs = np.array([c[0] for c in cells])
     native = {v: np.full((LAST, len(cells)), np.nan, dtype=np.float32) for v in FIELDS}
@@ -199,6 +202,9 @@ def build(run_s, cells, fs, workers=16, decoders=2, log=print):
     stored = {}
     for v, (_, _, scale, fill) in FIELDS.items():
         q = quantize(native[v], scale)
+        if np.isnan(q).all():                       # not asked for (last)
+            stored[v] = q
+            continue
         if fill == 'solar':
             stored[v] = shortwave(run_s, native[v], cells)
             continue
@@ -220,8 +226,9 @@ def build(run_s, cells, fs, workers=16, decoders=2, log=print):
 
 
 def compare(points, workers=16, decoders=2, check=True, store=None, log=print):
-    """The bucket's current run built from NOAA's files at the points' cells, compared with the bucket's stored
-    values variable by variable. The cells are chosen with our own elevations (ingest/nbm_elevation.py, kept in
+    """The bucket's series from 48 h before now to the end of its current run, built from NOAA's files at the
+    points' cells (the newest run whole, older runs for their first hours: ingest/nbm_runs.py), compared with the
+    bucket's stored values variable by variable. The cells are chosen with our own elevations (ingest/nbm_elevation.py, kept in
     the store when one is given); with check, also with Open-Meteo's HSURF, and any point whose cell differs is
     reported. Returns the report."""
     src = nbm.Source()
@@ -242,26 +249,34 @@ def compare(points, workers=16, decoders=2, check=True, store=None, log=print):
                 cell_check['differ'].append({'id': p['id'], 'ours': c, 'theirs': theirs})
     unique = sorted(set(cells.values()))
     fs = fsspec.filesystem('s3', anon=True)
-    stored, native, stats = build(run, unique, fs, workers=workers, decoders=decoders, log=log)
-    hours = list(range(run // 3600 + 1, run // 3600 + LAST + 1))
-    report = {'run': run, 'points': len(cells), 'cells': len(unique), 'stats': stats, 'vars': {},
-              'elevation': elevation.meta()['source'], 'cellCheck': cell_check if check else None}
+    from . import nbm_runs                          # it imports this module
+    start_h = int(time.time()) // 3600 - nbm.PAST_H  # the window the ingest writes (nbm.build)
+    merged, owners, hours, stats = nbm_runs.series(store, fs, run, unique, start_h, workers, decoders, log)
+    report = {'run': run, 'points': len(cells), 'cells': len(unique), 'start': start_h * 3600, 'hours': len(hours),
+              'stats': stats, 'vars': {}, 'elevation': elevation.meta()['source'],
+              'cellCheck': cell_check if check else None}
     if not check:                                   # timing only, as an ingest would run
         report['bucketChanged'] = None
         return report
+    past = (np.array(hours) <= run // 3600)[:, None]          # hours before the newest run: older runs' values
     for v in FIELDS:
         theirs = src.series(v, unique, hours)
         b = np.stack([theirs[c] for c in unique], axis=1)          # [hours][cells]
-        a = stored[v]
+        a = merged[v]
         both = ~np.isnan(a) & ~np.isnan(b)
         same = both & (a == b)
         r = {'values': int(both.sum()), 'identical': int(same.sum()),
-             'oursOnly': int((~np.isnan(a) & np.isnan(b)).sum()), 'theirsOnly': int((np.isnan(a) & ~np.isnan(b)).sum())}
-        nat = native[v] & both
-        r['nativeValues'], r['nativeIdentical'] = int(nat.sum()), int((nat & (a == b)).sum())
-        bad = np.argwhere(both & (a != b))
-        r['worst'] = [{'h': int(i + 1), 'cell': list(unique[j]), 'ours': float(a[i, j]), 'theirs': float(b[i, j])}
-                      for i, j in bad[:5]]
+             'oursOnly': int((~np.isnan(a) & np.isnan(b)).sum()), 'theirsOnly': int((np.isnan(a) & ~np.isnan(b)).sum()),
+             'pastValues': int((both & past).sum()), 'pastIdentical': int((same & past).sum())}
+        bad = both & (a != b)
+        by_run = {}
+        for i, j in np.argwhere(bad):
+            k = ens.run_name(int(owners[v][i, j]))
+            by_run[k] = by_run.get(k, 0) + 1
+        r['differentByOurRun'] = by_run
+        r['worst'] = [{'t': ens.run_name(hours[i] * 3600), 'cell': list(unique[j]), 'ours': float(a[i, j]),
+                       'theirs': float(b[i, j]), 'ourRun': ens.run_name(int(owners[v][i, j]))}
+                      for i, j in np.argwhere(bad)[:5]]
         report['vars'][v] = r
     after = src.meta()
     report['bucketChanged'] = after.get('last_run_modification_time') != meta.get('last_run_modification_time')
@@ -278,6 +293,8 @@ def trial(store, workers=16, decoders=2, check=True, log=print):
                'bucketChanged': report['bucketChanged'], 'elevation': report['elevation'],
                'cellsSame': report['cellCheck'] and f"{report['cellCheck']['same']}/{len(points)}",
                'workers': workers, 'decoders': decoders,
-               'identical': {v: f'{r["identical"]}/{r["values"]}' for v, r in report['vars'].items()}}
+               'identical': {v: f'{r["identical"]}/{r["values"]}' for v, r in report['vars'].items()},
+               'pastIdentical': {v: f'{r["pastIdentical"]}/{r["pastValues"]}' for v, r in report['vars'].items()},
+               'differentByOurRun': {v: r['differentByOurRun'] for v, r in report['vars'].items() if r['differentByOurRun']}}
     print(json.dumps(summary))
     return summary

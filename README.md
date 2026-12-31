@@ -256,8 +256,15 @@ returns them as coded, so odd rows are flipped.
   9.6 MB of reads, and is kept at `cache/_domain/models/static/nbm_elevation.npy` (with a `.json` naming the
   URMA file), built again when missing. The trial chooses cells with it and reports any point whose cell would
   differ with Open-Meteo's.
-- Left before it can replace the bucket: the past hours (each run's series kept and merged, as for the
-  ensembles).
+- **The past hours** (`ingest/nbm_runs.py`, `docs/mathematics.md` 7.7): the window the ingest writes, from 48 h
+  before now to the newest run's end, merged from our own runs (at each hour the newest run with a value). Older
+  runs are built only for the hours they own, usually one (8 messages), so the 55 runs of the window are
+  about 1,500 messages, under the cost of one whole run, and later only the new run. Built runs are kept at
+  `cache/_domain/models/trial/nbm_raw/runs/<run>.npz`, a cache only: NOAA keeps every run, so any can be built
+  again. Against the bucket, temperature and gusts are identical at every hour. Every other difference is an hour after a
+  run Open-Meteo wrote only some variables of: the bucket holds the previous run there, and ours the newer one.
+- Left before it can replace the bucket: making it the NBM ingest (writing Ski Atlas's files from it), compared
+  with the bucket path first, as for every switch.
 
 Run it: `.venv/bin/python -m tests.trial_nbm_raw <points.json>` here, or the ingest Lambda with
 `{"model": "trial_nbm_raw"}` (add `"compare": false` to time the build alone), which keeps its report at
